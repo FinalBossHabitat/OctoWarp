@@ -11,6 +11,10 @@ struct Theme {
 const Theme &theme();
 void setTheme(bool dark, QColor accent);
 QString styleSheet();
+// How far a turn of the wheel or a move on a touchpad scrolls, in pixels.
+QPointF wheelPixels(const QWheelEvent *e);
+void setWheelSpeed(double times);
+double wheelSpeed();
 QFont blockFont(double px, int weight = QFont::Medium);
 // Icons are drawn from small path descriptions so they follow the theme.
 QPixmap colorSample(QColor c, QSize size, bool none = false); // for buttons

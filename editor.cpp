@@ -284,6 +284,7 @@ Editor::Editor(bool quiet) : headless(quiet) {
   connect(&vm.web, &Web::onWanted, this, [this] { askAboutWeb({}); });
   connect(&vm.web, &Web::siteWanted, this, &Editor::askAboutWeb);
   loadBackpack();
+  applyPreferences();
   buildUi();
   connect(&vm, &VM::backdropChanged, this, [this] {
     thumbs.remove("stage");
@@ -304,7 +305,7 @@ Editor::Editor(bool quiet) : headless(quiet) {
   smooth.setInterval(16);
   connect(&smooth, &QTimer::timeout, this, [this] {
     stage->lerp = qMin(1., sinceStep.nsecsElapsed() / 1e6 / clock.interval());
-    stage->update();
+    stage->redraw();
   });
   autosave.setInterval(5 * 60 * 1000);
   connect(&autosave, &QTimer::timeout, this, &Editor::writeRestorePoint);
@@ -572,7 +573,7 @@ void Editor::buildUi() {
   divider = new QWidget;
   divider->setFixedWidth(9);
   divider->setCursor(Qt::SplitHCursor);
-  divider->setToolTip(T("Drag to resize the stage. Double-click to reset."));
+  divider->setToolTip(T("Drag to resize the stage. Double-click to show it at its real size."));
   divider->installEventFilter(this);
   row->addWidget(left, 1);
   row->addWidget(divider);
@@ -633,6 +634,8 @@ QWidget *Editor::buildMenuBar() {
     a->setCheckable(true);
     a->setChecked(isKorean() == (code == QLatin1String("ko")));
   }
+  set->addSeparator();
+  set->addAction(T("Size, scrolling and graphics..."), this, &Editor::preferencesDialog);
   button("gear", T("Settings"), set);
   auto fileMenu = new QMenu;
   fileMenu->addAction(T("New"), QKeySequence("Ctrl+N"), this, [this] {
@@ -1067,6 +1070,8 @@ QWidget *Editor::buildRight() {
   l->addWidget(controls);
   stage = new StageView(vm);
   stage->setEditing(!fullscreen);
+  if (!headless)
+    stage->useGpu(settings.value("gpu", true).toBool(), settings.value("smoothEdges", true).toBool());
   l->addWidget(stage, 0, Qt::AlignCenter);
   connect(stage, &StageView::targetMoved, this, [this](int uid) {
     if (uid != current)
@@ -1452,6 +1457,7 @@ void Editor::refreshAssets() {
       auto sign = QString("%1|%2|%3").arg(current).arg(i).arg(assetKey(c));
       if (sign != paintSignature)
         try {
+          paint->setPage({vm.opt.width, vm.opt.height});
           paint->setCostume(c["name"].toString(), project.assets->get(assetKey(c)), c["dataFormat"] == "svg",
                             {c["rotationCenterX"].toDouble(), c["rotationCenterY"].toDouble()},
                             c["bitmapResolution"].toDouble(1),
@@ -1538,9 +1544,10 @@ void Editor::tick() {
   bool was = flag->property("running").toBool();
   vm.step();
   sinceStep.start();
-  if (vm.opt.interpolate && !smooth.isActive())
+  bool flowing = vm.opt.interpolate || smoothMotion;
+  if (flowing && !smooth.isActive())
     smooth.start();
-  else if (!vm.opt.interpolate && smooth.isActive()) {
+  else if (!flowing && smooth.isActive()) {
     smooth.stop();
     stage->lerp = 1;
   }
@@ -1599,11 +1606,13 @@ bool Editor::eventFilter(QObject *o, QEvent *e) {
       layoutStage();
       stageWidth = stage->width(); // do not run past the limits
       settings.setValue("stageWidth", stageWidth);
+      QToolTip::showText(static_cast<QMouseEvent *>(e)->globalPosition().toPoint() + QPoint(12, 0), stageSizeText(), divider);
       return true;
     }
     if (e->type() == QEvent::MouseButtonDblClick) {
-      settings.setValue("stageWidth", stageWidth = 480);
+      settings.setValue("stageWidth", stageWidth = vm.opt.width);
       layoutStage();
+      QToolTip::showText(static_cast<QMouseEvent *>(e)->globalPosition().toPoint() + QPoint(12, 0), stageSizeText(), divider);
       return true;
     }
   }

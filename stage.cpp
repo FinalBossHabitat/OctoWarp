@@ -1,4 +1,5 @@
 #include "stage.h"
+#include "gpu.h"
 #include "specs.h"
 #include <cmath>
 
@@ -55,11 +56,37 @@ void StageView::refresh() {
       askEdit->setFocus();
     }
   }
-  update();
+  if (gpu)
+    gpu->lerp = lerp;
+  redraw();
 }
+void StageView::useGpu(bool on, bool smoothEdges) {
+  delete gpu;
+  gpu = nullptr;
+  auto system = QGuiApplication::platformName();
+  if (!on || system == "offscreen" || system == "minimal")
+    return;
+  gpu = new GpuStage(vm, this, [this](QPainter &p) { paintAbove(p, true); });
+  if (smoothEdges) {
+    auto f = gpu->format();
+    f.setSamples(4);
+    gpu->setFormat(f);
+  }
+  connect(gpu, &GpuStage::failed, this, [this] { useGpu(false); });
+  gpu->lower();
+  resizeEvent(nullptr);
+  gpu->show();
+}
+void StageView::redraw() { gpu ? gpu->update() : update(); }
+QString StageView::card() const { return gpu ? gpu->card : QString(); }
 void StageView::resizeEvent(QResizeEvent *) {
   double s = scale();
   auto o = origin();
+  if (gpu) {
+    gpu->setGeometry(rect());
+    gpu->area = QRectF(o, QSizeF(vm.opt.width, vm.opt.height) * s);
+    gpu->update();
+  }
   int w = int(vm.opt.width * s) - 16;
   ask->resize(w, ask->sizeHint().height());
   ask->move(int(o.x()) + 8, int(o.y() + vm.opt.height * s) - ask->height() - 8);
@@ -76,7 +103,28 @@ QColor StageView::pickColor(QPoint global) {
 
 // ---------------------------------------------------------------- drawing
 
+void StageView::paintAbove(QPainter &p, bool corners) {
+  double s = scale();
+  auto o = origin();
+  if (corners) { // cover what lies outside of the rounded stage
+    QPainterPath out, in;
+    out.addRect(rect());
+    double r = editing ? 7 : 0;
+    in.addRoundedRect(QRectF(o, QSizeF(vm.opt.width, vm.opt.height) * s), r, r);
+    p.fillPath(out - in, theme().back);
+  }
+  p.translate(o);
+  p.scale(s, s);
+  for (auto &t : vm.order)
+    if (t->visible && !t->bubble.text.isEmpty())
+      drawBubble(p, *t);
+  for (auto &m : vm.monitors)
+    if (m.visible)
+      drawMonitor(p, m);
+}
 void StageView::paintEvent(QPaintEvent *) {
+  if (gpu)
+    return;
   QPainter p(this);
   p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
   double s = scale();
@@ -87,18 +135,15 @@ void StageView::paintEvent(QPaintEvent *) {
   clip.addRoundedRect(area, round ? 7 : 0, round ? 7 : 0);
   p.setClipPath(clip);
   p.fillRect(area, Qt::white);
-  p.translate(o);
-  p.scale(s, s);
   if (vm.order.empty())
     return;
-  vm.setPenScale(vm.opt.hqPen ? s * devicePixelRatioF() : 1);
+  p.save();
+  p.translate(o);
+  p.scale(s, s);
+  vm.setPenScale(vm.opt.hqPen || vm.finePen ? s * devicePixelRatioF() : 1);
   vm.paint(p, s * devicePixelRatioF(), lerp);
-  for (auto &t : vm.order)
-    if (t->visible && !t->bubble.text.isEmpty())
-      drawBubble(p, *t);
-  for (auto &m : vm.monitors)
-    if (m.visible)
-      drawMonitor(p, m);
+  p.restore();
+  paintAbove(p, false);
 }
 void StageView::drawBubble(QPainter &p, Target &t) {
   p.setFont(blockFont(14, 400));
@@ -349,7 +394,7 @@ void StageView::editCell(const QString &id, int row, int column) {
       if (auto x = vm.monitorTable(*m); row < x->rows && column < x->cols)
         x->at(row, column) = Value::literal(e->text());
     emit monitorEdited();
-    update();
+    redraw();
   });
 }
 
@@ -374,7 +419,7 @@ void StageView::slide(Monitor &m, double x) {
   double lo = m.json["sliderMin"].toDouble(0), hi = m.json["sliderMax"].toDouble(100);
   double n = lo + qBound(0., (x - b.slider.left()) / b.slider.width(), 1.) * (hi - lo);
   v->value = Value(m.json["isDiscrete"].toBool(true) ? std::round(n) : std::round(n * 100) / 100);
-  update();
+  redraw();
 }
 void StageView::editRow(Monitor &m, int row) {
   auto l = vm.monitorList(m);
@@ -405,7 +450,7 @@ void StageView::editRow(Monitor &m, int row) {
     e->deleteLater();
     if (auto l = find(); l && row < int(l->items.size()))
       l->items[row] = Value::literal(e->text());
-    update();
+    redraw();
   });
 }
 void StageView::mousePressEvent(QMouseEvent *e) {
@@ -460,7 +505,7 @@ void StageView::mouseMoveEvent(QMouseEvent *e) {
                    qBound(0., p.y() - grab.y(), qMax(0., vm.opt.height - size.height()))};
         }
       }
-    update();
+    redraw();
     return;
   }
   double x = p.x() - vm.opt.width / 2., y = vm.opt.height / 2. - p.y();
@@ -475,7 +520,7 @@ void StageView::mouseMoveEvent(QMouseEvent *e) {
           vm.goLayer(dragging, int(vm.order.size()));
         moved = true;
         vm.moveTo(*dragging, std::round(x + grab.x()), std::round(y + grab.y()), true);
-        update();
+        redraw();
         return;
       }
     dragging = nullptr;
@@ -543,12 +588,12 @@ void StageView::mouseDoubleClickEvent(QMouseEvent *e) {
 }
 void StageView::wheelEvent(QWheelEvent *e) {
   if (auto m = monitorAt(toStage(e->position())); m && sizable(*m)) {
-    auto by = e->angleDelta();
+    auto by = (wheelPixels(e) * .6 / scale()).toPoint();
     if (e->modifiers() & Qt::ShiftModifier && !by.x())
       by = by.transposed();
-    m->scroll = qMax(0, m->scroll - by.y() * 3 / 4);
-    m->scrollX = qMax(0, m->scrollX - by.x() * 3 / 4);
-    update();
+    m->scroll = qMax(0, m->scroll - by.y());
+    m->scrollX = qMax(0, m->scrollX - by.x());
+    redraw();
     return;
   }
   // Scrolling presses the arrow keys, as in Scratch.
@@ -642,5 +687,5 @@ void StageView::contextMenuEvent(QContextMenuEvent *e) {
   } else
     m->json["mode"] = what;
   emit monitorEdited();
-  update();
+  redraw();
 }

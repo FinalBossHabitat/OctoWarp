@@ -123,6 +123,8 @@ void VecItem::transform(const QTransform &t) {
     stroke.setWidthF(stroke.widthF() * std::sqrt(std::fabs(t.determinant())));
 }
 void VecItem::paint(QPainter &p) const {
+  if (hidden)
+    return;
   p.save();
   p.setOpacity(p.opacity() * opacity);
   if (!blend.isEmpty())
@@ -215,7 +217,8 @@ static void blendColors(QImage &below, const QImage &above, const QString &mode)
 QRectF VecDoc::bounds() const {
   QRectF r;
   for (auto &i : items)
-    r = r.united(i.bounds());
+    if (!i.hidden)
+      r = r.united(i.bounds());
   return r;
 }
 void VecDoc::paint(QPainter &p) const {
@@ -540,6 +543,7 @@ struct Style {
   QString family = "Sans Serif", color = "#000", blend;
   int align = 0;
   QTransform m;
+  QString label;
   QVector<int> groups;
 };
 struct Gradient {
@@ -687,7 +691,7 @@ struct Importer {
     return c.isValid() ? QBrush(c) : QBrush(Qt::NoBrush);
   }
   void add(QPainterPath path, const Style &s) {
-    if (s.hidden || path.isEmpty())
+    if (path.isEmpty())
       return;
     VecItem i;
     auto flat = path;
@@ -705,6 +709,8 @@ struct Importer {
     }
     i.opacity = s.opacity;
     i.groups = s.groups;
+    i.hidden = s.hidden;
+    i.label = s.label;
     i.blend = s.blend;
     if (uneven) {
       // A stretched line is not equally wide everywhere, so it becomes a shape.
@@ -732,6 +738,7 @@ struct Importer {
     bool starts; // names its own x
   };
   QVector<Run> runs;
+  QHash<int, QString> groupNames;
   double penX = 0, penY = 0;
   bool preserve = false;
   static VecItem look(const Style &s) {
@@ -745,6 +752,8 @@ struct Importer {
     i.opacity = s.opacity;
     i.blend = s.blend;
     i.groups = s.groups;
+    i.hidden = s.hidden;
+    i.label = s.label;
     return i;
   }
   void place(const QHash<QString, QString> &a, const Style &s, bool first) {
@@ -801,7 +810,7 @@ struct Importer {
                                     r.s.italic == one.s.italic && r.s.family == one.s.family && r.s.width == one.s.width && r.s.align == one.s.align));
     }
     auto put = [&](const Run &r, const QString &text, int group) {
-      if (text.trimmed().isEmpty() || r.s.hidden)
+      if (text.trimmed().isEmpty())
         return;
       auto i = look(r.s);
       i.text = text;
@@ -849,7 +858,7 @@ struct Importer {
     }
     QSizeF size(i.picture.size());
     QRectF r(length(a.value("x")), length(a.value("y")), length(a.value("width"), size.width()), length(a.value("height"), size.height()));
-    if (s.hidden || r.isEmpty())
+    if (r.isEmpty())
       return true;
     if (!a.value("preserveAspectRatio").startsWith("none")) {
       auto fit = size.scaled(r.size(), Qt::KeepAspectRatio);
@@ -861,6 +870,8 @@ struct Importer {
     i.opacity = s.opacity;
     i.blend = s.blend;
     i.groups = s.groups;
+    i.hidden = s.hidden;
+    i.label = s.label;
     bool dots = a.value("image-rendering") == "pixelated" || a.value("image-rendering") == "optimizeSpeed";
     i.raw = QString("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><image x=\"%1\" y=\"%2\" width=\"%3\" height=\"%4\" preserveAspectRatio=\"none\"%5 xlink:href=\"%6\"/></svg>")
                 .arg(num(r.x()), num(r.y()), num(r.width()), num(r.height()), dots ? " style=\"image-rendering:pixelated\"" : "", url.toHtmlEscaped())
@@ -934,12 +945,15 @@ struct Importer {
         }
         auto s = stack.last();
         apply(s, a);
+        s.label = a.value("data-name", a.value("id")).left(80);
         auto v = [&](const char *k) { return length(a.value(QLatin1String(k))); };
         if (name == "svg") {
           if (stack.size() > 1)
             return false;
         } else if (name == "g") {
           s.groups << ++group;
+          if (!s.label.isEmpty())
+            groupNames[group] = s.label;
         } else if (name == "path")
           add(parsePathData(a["d"]), s);
         else if (name == "rect") {
@@ -1002,9 +1016,10 @@ QString colorName(QColor c) { return c.name(QColor::HexRgb); }
 VecDoc VecDoc::parse(const QByteArray &data, QPointF center) {
   VecDoc doc;
   Importer in;
-  if (in.run(readySvg(data)))
+  if (in.run(readySvg(data))) {
     doc.items = in.items;
-  else {
+    doc.groupNames = in.groupNames;
+  } else {
     // Something the editor cannot take apart: keep it whole.
     VecItem i;
     i.kind = VecItem::Raw;
@@ -1085,10 +1100,15 @@ QByteArray VecDoc::write(QPointF &center, int decimals) const {
       open.removeLast();
     }
     while (open.size() < i.groups.size()) {
-      body += "<g>";
       open << i.groups[open.size()];
+      auto name = groupNames.value(open.last());
+      body += name.isEmpty() || decimals >= 0 ? QString("<g>") : "<g data-name=\"" + name.toHtmlEscaped() + "\">";
     }
     QString opacity = i.opacity < 1 ? QString(" opacity=\"%1\"").arg(num(i.opacity)) : QString();
+    if (i.hidden)
+      opacity += " display=\"none\"";
+    if (!i.label.isEmpty() && decimals < 0)
+      opacity += " data-name=\"" + i.label.toHtmlEscaped() + "\"";
     if (!i.blend.isEmpty()) {
       // Browsers read the style, the renderer of the stage the attribute.
       if (blendMode(i.blend) != QPainter::CompositionMode_SourceOver)

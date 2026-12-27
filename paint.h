@@ -3,6 +3,7 @@
 #include "vector.h"
 
 class PaintCanvas;
+class LayerTree;
 
 // Vector and bitmap costume editor. Every change is reported as finished
 // costume data; undo is handled by the project history.
@@ -20,6 +21,7 @@ public:
   void setCostume(const QString &name, const QByteArray &data, bool vector,
                   QPointF center, double resolution, bool fit = true);
   void clearCostume();
+  void setPage(QSize size);
   void listFonts();
   void useFont(const QString &name); // for the selected text and what comes next
   std::function<QColor(QPoint)> sampler;
@@ -39,6 +41,9 @@ protected:
 
 private:
   friend class PaintCanvas;
+  friend class LayerTree;
+  void showSide(bool layers);
+  void onionMenu(QPoint at);
   void setTool(const QString &tool);
   void refresh();
   void restyle();
@@ -71,7 +76,9 @@ private:
     std::function<bool(const QString &tool, bool vector)> when;
   };
   QVector<Option> options;
-  QWidget *optionRow = nullptr, *side = nullptr;
+  QWidget *optionRow = nullptr, *side = nullptr, *vectorTools = nullptr, *sideTabs = nullptr;
+  QToolButton *toolsTab = nullptr, *layersTab = nullptr;
+  LayerTree *layers = nullptr;
   QString lastFamily = "Sans Serif";
   QColor fill2 = QColor("#ffffff"), stroke2 = QColor("#ffffff");
   QComboBox *fillKind = nullptr, *strokeKind = nullptr, *family = nullptr; // kinds: solid, across, down, radial
@@ -122,6 +129,7 @@ public:
   void loadGhosts();
   bool vector = true;
   QString tool = "select";
+  QSize page{480, 360}; // as large as the stage
 
 protected:
   void paintEvent(QPaintEvent *) override;
@@ -135,6 +143,7 @@ protected:
   bool eventFilter(QObject *o, QEvent *e) override;
 
 private:
+  friend class LayerTree;
   static constexpr double res = 2; // bitmap pixels per stage unit
   double scale() const;
   QPointF toDoc(QPointF p) const;
@@ -153,7 +162,9 @@ private:
   bool pressPoint(QPointF pos); // on a point or one of its handles
   void movePoints(QPointF by, bool alone);
   void setHover(QPointF pos);
-  QPointF toPixel(QPointF doc) const { return doc * res + QPointF(480, 360); }
+  QPointF toPixel(QPointF doc) const { return doc * res + middle(); }
+  QPointF middle() const { return {double(page.width()), double(page.height())}; } // of a bitmap costume
+  QRectF sheet() const { return {-page.width() / 2., -page.height() / 2., double(page.width()), double(page.height())}; }
   void floodFill(QPoint at);
   void dropFloating();
   void editText(QPointF doc, int index);
@@ -191,4 +202,34 @@ private:
   std::function<void()> finishEntry, restyleEntry;
   static QVector<VecItem> clipItems;
   static QImage clipImage;
+};
+
+// The shapes and groups of a vector costume as a tree, front ones first.
+class LayerTree : public QTreeWidget {
+  Q_OBJECT
+public:
+  LayerTree(PaintCanvas *canvas, PaintEditor *editor);
+  void follow(); // shows what the canvas has now
+
+protected:
+  void startDrag(Qt::DropActions actions) override;
+  void dropEvent(QDropEvent *e) override;
+  void contextMenuEvent(QContextMenuEvent *e) override;
+  void keyPressEvent(QKeyEvent *e) override;
+  void showEvent(QShowEvent *e) override;
+
+private:
+  enum { Index = Qt::UserRole, Group };
+  void rebuild();
+  void mark(); // the selection of the canvas
+  void take(); // the selection of the tree
+  void arrange(); // the order of the tree
+  void hide(QTreeWidgetItem *i, bool on);
+  QVector<int> below(QTreeWidgetItem *i) const; // shapes in it
+  size_t signature() const;
+  PaintCanvas *canvas;
+  PaintEditor *ui;
+  size_t shown = 0;
+  QSet<int> marked;
+  bool busy = false;
 };

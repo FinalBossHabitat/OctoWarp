@@ -10,6 +10,8 @@ struct VecItem {
   QBrush fill{Qt::NoBrush};
   QPen stroke{Qt::NoPen};
   double opacity = 1;
+  bool hidden = false;
+  QString label; // name in the list of layers
   QVector<int> groups; // outermost first
   // Text and raw items keep a transform instead.
   QTransform matrix;
@@ -36,6 +38,7 @@ struct VecItem {
 QBrush movedBrush(const QBrush &b, const QTransform &t);
 struct VecDoc {
   QVector<VecItem> items;
+  QHash<int, QString> groupNames;
   static VecDoc parse(const QByteArray &svg, QPointF center);
   // With a number of decimals, paths are written as compactly as possible.
   QByteArray write(QPointF &center, int decimals = -1) const;

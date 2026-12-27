@@ -166,8 +166,39 @@ PaintEditor::PaintEditor(QWidget *parent) : QWidget(parent) {
     refresh();
   });
   foot->addWidget(convertButton);
-  if (addonOn("vector-tools"))
-    buildVectorTools(main);
+  side = new QWidget;
+  auto sideColumn = new QVBoxLayout(side);
+  sideColumn->setContentsMargins(0, 0, 0, 0);
+  sideColumn->setSpacing(6);
+  main->addWidget(side);
+  if (addonOn("vector-tools")) {
+    sideTabs = new QWidget;
+    auto tabs = new QHBoxLayout(sideTabs);
+    tabs->setContentsMargins(0, 0, 0, 0);
+    tabs->setSpacing(4);
+    auto both = new QButtonGroup(this);
+    for (auto [to, label, isLayers] : {std::tuple{&toolsTab, "Tools", false}, {&layersTab, "Layers", true}}) {
+      auto b = *to = new QToolButton;
+      b->setText(T(label));
+      b->setProperty("textOnly", true);
+      b->setCheckable(true);
+      b->setFocusPolicy(Qt::NoFocus);
+      b->setMinimumHeight(28);
+      b->setStyleSheet("font-weight:bold;font-size:12px;");
+      b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+      both->addButton(b);
+      tabs->addWidget(b);
+      connect(b, &QToolButton::clicked, this, [this, on = isLayers] {
+        settings.setValue("layers", on);
+        showSide(on);
+      });
+    }
+    sideColumn->addWidget(sideTabs);
+    buildVectorTools(sideColumn);
+  }
+  layers = new LayerTree(canvas, this);
+  sideColumn->addWidget(layers, 1);
+  showSide(!vectorTools || settings.value("layers", false).toBool());
   foot->addStretch();
   auto toggle = [&](const char *addon, const char *setting, const QString &art, const QString &label) -> QToolButton * {
     if (!addonOn(addon))
@@ -190,6 +221,11 @@ PaintEditor::PaintEditor(QWidget *parent) : QWidget(parent) {
   };
   snap = toggle("paint-snap", "enable-default", "snap", T("Snapping"));
   onion = toggle("onion-skinning", "default", "onion", T("Onion skinning"));
+  if (onion) {
+    onion->setToolTip(T("Onion skinning") + "\n" + T("Right-click for options"));
+    onion->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(onion, &QWidget::customContextMenuRequested, this, [this](QPoint p) { onionMenu(onion->mapToGlobal(p)); });
+  }
   for (auto [key, label, f] : {std::tuple{"zoomout", "Zoom out", 1 / 1.5}, {"equal", "Reset zoom", 0.}, {"zoomin", "Zoom in", 1.5}}) {
     auto b = new QToolButton;
     b->setFixedSize(32, 32);
@@ -490,11 +526,11 @@ void PaintEditor::buildOptions(QVBoxLayout *to) {
 }
 // The tools for vector costumes stand beside the canvas.
 void PaintEditor::buildVectorTools(QBoxLayout *to) {
-  side = new QWidget;
-  auto l = new QVBoxLayout(side);
+  vectorTools = new QWidget;
+  auto l = new QVBoxLayout(vectorTools);
   l->setContentsMargins(0, 0, 0, 0);
   l->setSpacing(2);
-  to->addWidget(side);
+  to->addWidget(vectorTools, 1);
   auto add = [&](const QString &art, const QString &label, const QString &tip, const QString &what, bool vector) {
     auto b = action(l, art, label, [this, what] { if (!what.isEmpty()) toolAction(what); }, vector);
     b->setIconSize({18, 18});
@@ -523,6 +559,70 @@ void PaintEditor::buildVectorTools(QBoxLayout *to) {
     colors->addAction(T(label), this, [this, k = QString("canvas:") + key] { toolAction(k); });
   l->addStretch();
 }
+void PaintEditor::showSide(bool on) {
+  bool v = canvas->vector;
+  layers->setVisible(on && v);
+  if (vectorTools) {
+    vectorTools->setVisible(!on || !v);
+    (on ? layersTab : toolsTab)->setChecked(true);
+    sideTabs->setVisible(v);
+  }
+  side->setVisible(v || vectorTools);
+  if (on && v)
+    side->setFixedWidth(QWidget::width() < 700 ? 150 : 190);
+  else {
+    side->setMinimumWidth(0);
+    side->setMaximumWidth(QWIDGETSIZE_MAX);
+  }
+}
+void PaintEditor::onionMenu(QPoint at) {
+  QMenu m(this);
+  auto id = QStringLiteral("onion-skinning");
+  auto changed = [this] {
+    canvas->loadGhosts();
+    canvas->update();
+  };
+  auto set = [this, id, changed](const QString &key, const QJsonValue &v) {
+    setAddonValue(id, key, v);
+    if (!onion->isChecked())
+      onion->setChecked(true); // which also loads the pictures
+    else
+      changed();
+  };
+  auto show = m.addAction(T("Onion skinning"), onion, &QToolButton::toggle);
+  show->setCheckable(true);
+  show->setChecked(onion->isChecked());
+  m.addSeparator();
+  auto numbers = [&](const QString &label, const QString &key, const QVector<int> &list, const QString &unit) {
+    int now = addonValue(id, key).toInt();
+    auto sub = m.addMenu(label + "  " + QString::number(now) + unit);
+    for (int n : list) {
+      auto a = sub->addAction(QString::number(n) + unit, this, [set, key, n] { set(key, n); });
+      a->setCheckable(true);
+      a->setChecked(n == now);
+    }
+  };
+  numbers(T("Previous costumes"), "previous", {0, 1, 2, 3, 4, 5, 10}, {});
+  numbers(T("Next costumes"), "next", {0, 1, 2, 3, 4, 5, 10}, {});
+  numbers(T("Opacity"), "opacity", {10, 15, 25, 35, 50, 75, 100}, "%");
+  numbers(T("Fade per costume"), "opacityStep", {0, 5, 10, 15, 20, 30}, "%");
+  auto either = [&](const QString &label, const QString &key, const QVector<QPair<QString, QString>> &list) {
+    auto sub = m.addMenu(label);
+    for (auto &[value, name] : list) {
+      auto a = sub->addAction(name, this, [set, key, value] { set(key, value); });
+      a->setCheckable(true);
+      a->setChecked(addonValue(id, key).toString() == value);
+    }
+  };
+  either(T("Position"), "layering", {{"front", T("In front")}, {"behind", T("Behind")}});
+  either(T("Look"), "mode", {{"merge", T("Original colors")}, {"tint", T("Tinted")}});
+  m.addSeparator();
+  auto start = m.addAction(T("On from the start"), this, [id] { setAddonValue(id, "default", !addonValue(id, "default").toBool()); });
+  start->setCheckable(true);
+  start->setChecked(addonValue(id, "default").toBool());
+  m.exec(at);
+}
+void PaintEditor::setPage(QSize size) { canvas->page = size; }
 void PaintEditor::toolAction(const QString &what) {
   canvas->finish();
   if (what == "widths")
@@ -583,6 +683,8 @@ void PaintEditor::refresh() {
     b->setVisible(v);
   tools["reshape"]->setVisible(v);
   tools["pen"]->setVisible(v);
+  if (layers)
+    showSide(!vectorTools || layersTab->isChecked());
   showOptions();
   auto label = v ? T("Convert to Bitmap") : T("Convert to Vector");
   convertButton->setText(convertButton->property("narrow").toBool() ? QString() : label);
@@ -712,7 +814,7 @@ PaintCanvas::PaintCanvas(PaintEditor *e) : QWidget(e), ui(e) {
   setMinimumSize(200, 150);
 }
 double PaintCanvas::scale() const {
-  return zoom * qMin(width() / 500., height() / 380.);
+  return zoom * qMin(width() / (page.width() + 20.), height() / (page.height() + 20.));
 }
 QTransform PaintCanvas::view() const {
   double s = scale();
@@ -739,13 +841,13 @@ void PaintCanvas::load(const QByteArray &data, bool vec, QPointF center, double 
         if (i < doc.items.size())
           selected << i;
   } else {
-    image = QImage(960, 720, QImage::Format_ARGB32_Premultiplied);
+    image = QImage(page * int(res), QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
     auto src = QImage::fromData(data);
     QPainter p(&image);
     p.setRenderHint(QPainter::SmoothPixmapTransform, resolution != res);
     double f = res / qMax(1., resolution);
-    p.translate(480 - center.x() * f, 360 - center.y() * f);
+    p.translate(page.width() - center.x() * f, page.height() - center.y() * f);
     p.scale(f, f);
     p.drawImage(0, 0, src);
   }
@@ -770,12 +872,12 @@ void PaintCanvas::emitChange() {
         b = y;
       }
   }
-  QRect box = r < 0 ? QRect(479, 359, 2, 2) : QRect(QPoint(l, t), QPoint(r, b));
+  QRect box = r < 0 ? QRect(page.width() - 1, page.height() - 1, 2, 2) : QRect(QPoint(l, t), QPoint(r, b));
   QByteArray data;
   QBuffer out(&data);
   out.open(QIODevice::WriteOnly);
   image.copy(box).save(&out, "PNG");
-  emit ui->edited(data, "png", QPointF(480 - box.left(), 360 - box.top()), 2);
+  emit ui->edited(data, "png", QPointF(page.width() - box.left(), page.height() - box.top()), 2);
 }
 void PaintCanvas::setTool(const QString &t) {
   finish();
@@ -810,6 +912,8 @@ int PaintCanvas::hit(QPointF p) const {
   double slack = 3 / scale();
   for (int i = int(doc.items.size()) - 1; i >= 0; --i) {
     auto &item = doc.items[i];
+    if (item.hidden)
+      continue;
     if (item.kind == VecItem::Path) {
       double w = slack + (item.stroke.style() == Qt::NoPen ? 0 : item.stroke.widthF() * qMax(1., item.stroke.joinStyle() == Qt::MiterJoin ? item.stroke.miterLimit() : 1.));
       if (!item.path.controlPointRect().adjusted(-w, -w, w, w).contains(p))
@@ -846,13 +950,15 @@ QVector<QPointF> PaintCanvas::handles(const QRectF &box) const {
           {c.x(), r.bottom() + 24}};
 }
 void PaintCanvas::paintEvent(QPaintEvent *) {
+  if (ui->layers && vector && mode == None)
+    QTimer::singleShot(0, ui->layers, &LayerTree::follow);
   if (fitting) {
     fitting = false;
     QRectF box = doc.bounds();
     if (!vector) {
       auto in = QImage(image).createAlphaMask();
       auto r = QRegion(QBitmap::fromImage(in)).boundingRect();
-      box = QRectF((QPointF(r.topLeft()) - QPointF(480, 360)) / res, QSizeF(r.size()) / res);
+      box = QRectF((QPointF(r.topLeft()) - middle()) / res, QSizeF(r.size()) / res);
     }
     zoom = 1;
     pan = {};
@@ -874,7 +980,7 @@ void PaintCanvas::paintEvent(QPaintEvent *) {
     cellA = cellB = page;
   p.fillRect(rect(), theme().dark ? QColor("#181818") : QColor("#d9e3f2"));
   auto v = view();
-  auto stage = v.mapRect(QRectF(-240, -180, 480, 360));
+  auto stage = v.mapRect(sheet());
   double cell = 8 * scale();
   while (cell < 6)
     cell *= 2;
@@ -905,7 +1011,7 @@ void PaintCanvas::paintEvent(QPaintEvent *) {
   } else if (vector)
     doc.paint(p);
   else {
-    p.drawImage(QRectF(-240, -180, 480, 360), image);
+    p.drawImage(sheet(), image);
     if (!floating.isNull())
       p.drawImage(QRectF(floatPos, QSizeF(floating.size()) / res), floating);
   }
@@ -1053,13 +1159,13 @@ QPointF PaintCanvas::snapped(QPointF d) {
   auto addX = [&](double x, double top, double bottom) { xs << qMakePair(x, QLineF(x, top, x, bottom)); };
   auto addY = [&](double y, double left, double right) { ys << qMakePair(y, QLineF(left, y, right, y)); };
   if (on("pageCenter") || on("pageAxes")) {
-    addX(0, -180, 180);
-    addY(0, -240, 240);
+    addX(0, -page.height() / 2., page.height() / 2.);
+    addY(0, -page.width() / 2., page.width() / 2.);
   }
   if (on("pageEdges"))
     for (int s : {-1, 1}) {
-      addX(s * 240, -180, 180);
-      addY(s * 180, -240, 240);
+      addX(s * page.width() / 2., -page.height() / 2., page.height() / 2.);
+      addY(s * page.height() / 2., -page.width() / 2., page.width() / 2.);
     }
   for (int i = 0; i < before.items.size(); ++i) {
     if (selected.contains(i))
@@ -1399,7 +1505,7 @@ void PaintCanvas::mouseMoveEvent(QMouseEvent *e) {
       image = beforeImage;
       QPainter g(&image);
       g.setRenderHint(QPainter::Antialiasing, tool != "eraser");
-      g.translate(480, 360);
+      g.translate(middle());
       g.scale(res, res);
       if (tool == "brush" || tool == "eraser") {
         if (tool == "eraser")
@@ -1441,6 +1547,8 @@ void PaintCanvas::mouseReleaseEvent(QMouseEvent *e) {
       if (r.width() * scale() > 3 || r.height() * scale() > 3)
         for (int i = 0; i < doc.items.size(); ++i) {
           auto &item = doc.items[i];
+          if (item.hidden)
+            continue;
           if (tool == "reshape") {
             if (item.kind != VecItem::Path)
               continue;
@@ -1458,7 +1566,7 @@ void PaintCanvas::mouseReleaseEvent(QMouseEvent *e) {
       auto px = QRectF(toPixel(r.topLeft()), toPixel(r.bottomRight())).toAlignedRect().intersected(image.rect());
       if (px.width() > 3 && px.height() > 3) {
         floating = image.copy(px);
-        floatPos = (QPointF(px.topLeft()) - QPointF(480, 360)) / res;
+        floatPos = (QPointF(px.topLeft()) - middle()) / res;
         QPainter g(&image);
         g.setCompositionMode(QPainter::CompositionMode_Clear);
         g.fillRect(px, Qt::transparent);
@@ -1553,8 +1661,10 @@ void PaintCanvas::wheelEvent(QWheelEvent *e) {
     auto p = toDoc(e->position());
     zoom = qBound(.4, zoom * std::exp(e->angleDelta().y() * .0015), 20.);
     pan += e->position() - view().map(p);
-  } else
-    pan += QPointF(e->modifiers() & Qt::ShiftModifier ? QPoint(e->angleDelta().y(), 0) : e->angleDelta()) * 1.1;
+  } else {
+    auto d = wheelPixels(e);
+    pan += e->modifiers() & Qt::ShiftModifier && !d.x() ? d.transposed() : d;
+  }
   update();
 }
 void PaintCanvas::keyPressEvent(QKeyEvent *e) {
@@ -2225,11 +2335,11 @@ void PaintCanvas::flip(bool horizontal) {
 void PaintCanvas::convert() {
   finish();
   if (vector) {
-    image = QImage(960, 720, QImage::Format_ARGB32_Premultiplied);
+    image = QImage(page * int(res), QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
     QPainter p(&image);
     p.setRenderHint(QPainter::Antialiasing);
-    p.translate(480, 360);
+    p.translate(middle());
     p.scale(res, res);
     doc.paint(p);
     p.end();
@@ -2406,7 +2516,7 @@ void PaintCanvas::editText(QPointF at, int index) {
     } else {
       QPainter p(&image);
       p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
-      p.translate(480, 360);
+      p.translate(middle());
       p.scale(res, res);
       i.paint(p);
     }

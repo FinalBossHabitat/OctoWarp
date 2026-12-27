@@ -2,6 +2,8 @@
 #include "ui.h"
 #include "vm.h"
 
+class GpuStage;
+
 // Draws the running project, its monitors and the question box.
 bool importTable(QWidget *parent, Table &table);
 bool exportTable(QWidget *parent, const Table &table);
@@ -11,10 +13,13 @@ class StageView : public QWidget {
 public:
   StageView(VM &vm, QWidget *parent = nullptr);
   void refresh();
+  void redraw();
   void setEditing(bool on) { editing = on; }
   bool canDrag = true; // sprites follow the mouse in the editor
   double lerp = 1;
   QColor pickColor(QPoint global);
+  void useGpu(bool on, bool smoothEdges = false); // falls back to the processor
+  QString card() const; // the graphics card in use, or nothing
 
 signals:
   void targetMoved(int uid);
@@ -57,7 +62,10 @@ private:
   void drawTable(QPainter &p, Monitor &m, const Box &b);
   static bool sizable(const Monitor &m) { return m.mode() == "list" || m.mode() == "table"; }
 
+  void paintAbove(QPainter &p, bool corners); // bubbles and monitors
+
   VM &vm;
+  GpuStage *gpu = nullptr;
   bool editing = true;
   QWidget *ask;
   QLabel *askLabel;

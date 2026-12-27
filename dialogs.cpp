@@ -1670,6 +1670,20 @@ void Editor::advancedDialog() {
   size->addWidget(new QLabel("×"));
   size->addWidget(h);
   size->addStretch();
+  auto shown = new QLabel(stageSizeText() + "\n" + T("This is the size the project works with. How large it appears is set by dragging the bar left of the stage."));
+  shown->setObjectName("hint");
+  shown->setWordWrap(true);
+  shown->setFixedWidth(440);
+  shown->setMinimumHeight(shown->heightForWidth(440));
+  m.body->addWidget(shown);
+  auto real = new QPushButton(T("Show at real size"));
+  real->setAutoDefault(false);
+  connect(real, &QPushButton::clicked, &m, [this, shown] {
+    settings.setValue("stageWidth", stageWidth = vm.opt.width);
+    layoutStage();
+    shown->setText(stageSizeText());
+  });
+  m.body->addWidget(real, 0, Qt::AlignLeft);
   auto store = check(T("Store settings in project"), false, T("Saves these settings as a comment on the stage, as TurboWarp does."));
   m.buttons(T("Apply"));
   if (m.exec() != QDialog::Accepted)
@@ -1691,12 +1705,115 @@ void Editor::advancedDialog() {
     o.height = h->value();
     vm.penClear();
     layoutStage();
+    paintSignature.clear(); // the page of the costume editor has another size
+    refreshAssets();
   }
   clock.start(int(std::round(1000 / o.fps)));
   if (store->isChecked())
     writeConfig();
   vm.redraw = true;
   refreshButtons();
+}
+
+// ---------------------------------------------------------------- preferences
+
+QString Editor::stageSizeText() const {
+  return T("%1 × %2 of the project, shown at %3%").arg(vm.opt.width).arg(vm.opt.height).arg(qRound(100. * stage->width() / vm.opt.width));
+}
+void Editor::applyPreferences() {
+  if (headless)
+    return;
+  setWheelSpeed(settings.value("scrollSpeed", 100).toInt() / 100.);
+  vm.finePen = settings.value("finePen", false).toBool();
+  vm.smoothImages = settings.value("smoothImages", false).toBool();
+  smoothMotion = settings.value("smoothMotion", false).toBool();
+  Costume::later = true;
+  vm.redraw = true;
+}
+void Editor::preferencesDialog() {
+  Modal m(this, T("Size, scrolling and graphics"), {520, 0});
+  auto section = [&](const QString &name) {
+    auto l = new QLabel(name);
+    l->setObjectName("section");
+    m.body->addWidget(l);
+  };
+  auto hint = [&](const QString &text) {
+    auto l = new QLabel(text);
+    l->setObjectName("hint");
+    l->setWordWrap(true);
+    m.body->addWidget(l);
+  };
+  auto check = [&](const QString &label, const char *key, bool other, const QString &tip) {
+    auto c = new QCheckBox(label);
+    c->setChecked(settings.value(key, other).toBool());
+    c->setToolTip(tip);
+    m.body->addWidget(c);
+    return c;
+  };
+  section(T("Size of the interface"));
+  auto size = new QComboBox;
+  int now = settings.value("interfaceSize", 120).toInt();
+  for (int n : {90, 100, 110, 120, 130, 140, 150, 175, 200})
+    size->addItem(QString("%1%").arg(n), n);
+  size->setCurrentIndex(qMax(0, size->findData(now)));
+  size->setAccessibleName(T("Size of the interface"));
+  m.body->addWidget(size);
+  hint(T("Blocks, buttons and text all grow. Takes effect when OctoWarp starts again."));
+  section(T("Scrolling speed"));
+  auto row = new QHBoxLayout;
+  m.body->addLayout(row);
+  auto speed = new QSlider(Qt::Horizontal);
+  speed->setRange(2, 40);
+  speed->setValue(settings.value("scrollSpeed", 100).toInt() / 10);
+  speed->setAccessibleName(T("Scrolling speed"));
+  auto percent = new QLabel;
+  percent->setFixedWidth(48);
+  auto tell = [=] { percent->setText(QString("%1%").arg(speed->value() * 10)); };
+  tell();
+  connect(speed, &QSlider::valueChanged, percent, tell);
+  row->addWidget(speed);
+  row->addWidget(percent);
+  section(T("Graphics"));
+  auto gpu = check(T("Draw the stage with the graphics card"), "gpu", true, T("Much faster in projects with many or large sprites."));
+  auto card = stage->card();
+  hint(card.isEmpty() ? T("The processor draws the stage now.") : T("In use: %1").arg(card));
+  auto edges = check(T("Smooth edges"), "smoothEdges", true, T("Smooths the edges of rotated pictures. Needs the graphics card."));
+  auto pen = check(T("Sharp pen lines in every project"), "finePen", false, T("Draws pen lines at the resolution of the screen."));
+  auto images = check(T("Soft pictures when enlarged"), "smoothImages", false, T("Blends the pixels of bitmap costumes instead of showing them as squares."));
+  auto motion = check(T("Smoother movement in every project"), "smoothMotion", false, T("Makes movement look smoother without changing project speed."));
+  auto best = new QPushButton(T("Best graphics"));
+  best->setAutoDefault(false);
+  connect(best, &QPushButton::clicked, &m, [=] {
+    for (auto c : {gpu, edges, pen, images, motion})
+      c->setChecked(true);
+  });
+  m.body->addWidget(best, 0, Qt::AlignLeft);
+  m.buttons(T("Apply"));
+  if (m.exec() != QDialog::Accepted)
+    return;
+  settings.setValue("scrollSpeed", speed->value() * 10);
+  bool other = gpu->isChecked() != settings.value("gpu", true).toBool() || edges->isChecked() != settings.value("smoothEdges", true).toBool();
+  settings.setValue("gpu", gpu->isChecked());
+  settings.setValue("smoothEdges", edges->isChecked());
+  settings.setValue("finePen", pen->isChecked());
+  settings.setValue("smoothImages", images->isChecked());
+  settings.setValue("smoothMotion", motion->isChecked());
+  applyPreferences();
+  if (other)
+    stage->useGpu(gpu->isChecked(), edges->isChecked());
+  stage->redraw();
+  if (int next = size->currentData().toInt(); next != now) {
+    settings.setValue("interfaceSize", next);
+    settings.sync();
+    if (QMessageBox::question(this, T("Size of the interface"), T("The new size is used after a restart. Restart OctoWarp now?")) == QMessageBox::Yes && discard()) {
+      modified = false;
+      QStringList args;
+      if (!project.path.isEmpty())
+        args << project.path;
+      QProcess::startDetached(QCoreApplication::applicationFilePath(), args);
+      close();
+    }
+  }
 }
 
 // ---------------------------------------------------------------- direction
@@ -1782,6 +1899,29 @@ void Editor::directionPopup() {
 }
 
 static const Korean texts{
+    {"Size, scrolling and graphics...", "화면 크기·스크롤·그래픽..."},
+    {"Size, scrolling and graphics", "화면 크기·스크롤·그래픽"},
+    {"Size of the interface", "화면 요소 크기"},
+    {"Blocks, buttons and text all grow. Takes effect when OctoWarp starts again.", "블록, 버튼, 글자가 함께 커집니다. OctoWarp를 다시 시작하면 적용됩니다."},
+    {"Scrolling speed", "스크롤 속도"},
+    {"Graphics", "그래픽"},
+    {"Draw the stage with the graphics card", "그래픽 카드로 무대 그리기"},
+    {"Much faster in projects with many or large sprites.", "스프라이트가 많거나 큰 프로젝트에서 훨씬 빠릅니다."},
+    {"The processor draws the stage now.", "지금은 CPU가 무대를 그리고 있습니다."},
+    {"In use: %1", "사용 중: %1"},
+    {"Smooth edges", "가장자리 부드럽게"},
+    {"Smooths the edges of rotated pictures. Needs the graphics card.", "회전한 그림의 가장자리를 부드럽게 합니다. 그래픽 카드가 필요합니다."},
+    {"Sharp pen lines in every project", "모든 프로젝트에서 고화질 펜"},
+    {"Soft pictures when enlarged", "확대한 비트맵 그림 부드럽게"},
+    {"Blends the pixels of bitmap costumes instead of showing them as squares.", "비트맵 모양을 확대할 때 네모난 픽셀 대신 부드럽게 보여줍니다."},
+    {"Smoother movement in every project", "모든 프로젝트에서 움직임 부드럽게"},
+    {"Best graphics", "가장 좋은 그래픽으로"},
+    {"The new size is used after a restart. Restart OctoWarp now?", "새 크기는 다시 시작한 뒤에 적용됩니다. 지금 다시 시작할까요?"},
+    {"%1 × %2 of the project, shown at %3%", "프로젝트 무대 %1 × %2, 화면에는 %3%로 표시 중"},
+    {"This is the size the project works with. How large it appears is set by dragging the bar left of the stage.", "이 값은 프로젝트가 계산에 쓰는 크기입니다. 화면에 보이는 크기는 무대 왼쪽 막대를 끌어서 바꿉니다."},
+    {"Show at real size", "실제 크기로 보기"},
+    {"Drag to resize the stage. Double-click to show it at its real size.", "끌어서 무대 크기를 바꿉니다. 두 번 누르면 실제 크기로 보여줍니다."},
+    {"Right-click for options", "마우스 오른쪽 버튼으로 설정"},
     {"HD Upload", "고화질로 업로드"},
     {"Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)", "그림 (*.png *.jpg *.jpeg *.webp *.bmp *.gif)"},
     {"Images (*.svg *.png *.jpg *.jpeg *.webp *.bmp *.gif)", "그림 (*.svg *.png *.jpg *.jpeg *.webp *.bmp *.gif)"},

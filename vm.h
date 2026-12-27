@@ -28,12 +28,28 @@ struct Costume {
   QRectF box;
   QSizeF size;
   QHash<int, QImage> levels;
+  QFuture<QImage> job; // a level that is being drawn in the background
+  int jobLevel = 0;
+  static bool later;   // allow that
 
   void load(Assets &assets);
   // An image at least `scale` times stage size, and its true scale.
   const QImage &raster(double scale, double &actual);
 };
 using CostumeP = std::shared_ptr<Costume>;
+
+// One picture of the stage, ready to be drawn.
+struct Look {
+  const QImage *image = nullptr;
+  QTransform place; // from pixels of the picture to stage units, y down
+  QSizeF skin;
+  double opacity = 1;
+  const double *fx = nullptr; // effects that are not in the picture yet
+  QRgb tint = 0xffffffff;
+  QString blend = "default";
+  QRectF clip;
+  bool fleeting = false, sharp = false; // changes every frame; keep its pixels square
+};
 
 struct SoundDef {
   QString name, key;
@@ -356,8 +372,10 @@ public:
   void paint(QPainter &p, double scale, double lerp = 1);
   // plain leaves out everything collisions do not see.
   void drawTarget(QPainter &p, Target &t, double scale, double lerp = 1, bool plain = false);
+  bool look(Target &t, double scale, double lerp, bool plain, bool gpu, Look &out);
+  void eachLook(double scale, double lerp, const std::function<void(const Look &)> &draw);
   bool shape(Target &t, QSizeF &size, QPointF &center); // of the costume or text
-  const Silhouette &silhouette(Target &t);
+  const Silhouette &silhouette(Target &t, bool colors = false);
   QRectF bounds(Target &t); // left/bottom/width/height in stage units, y up
   Target *pick(double x, double y, bool draggableOnly = false);
   bool touchesPoint(Target &t, double x, double y);
@@ -388,6 +406,8 @@ public:
   std::vector<ThreadP> threads;
   QVector<Monitor> monitors;
   RuntimeOptions opt;
+  // The user's own wishes, for every project.
+  bool finePen = false, smoothImages = false;
   Mixer mixer;
   Recorder mic;
   std::shared_ptr<Assets> assets;

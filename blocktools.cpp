@@ -9,7 +9,7 @@ static const char *families[] = {
     "motion_changexby:DX>X motion_setx:X>DX motion_changeyby:DY>Y motion_sety:Y>DY",
     "motion_goto motion_glideto",
     "motion_gotoxy motion_glidesecstoxy",
-    "motion_xposition motion_yposition motion_direction",
+    "motion_xposition motion_yposition motion_direction looks_size",
     "looks_say looks_think looks_sayforsecs looks_thinkforsecs",
     "looks_seteffectto looks_changeeffectby",
     "looks_changesizeby looks_setsizeto",
@@ -17,22 +17,27 @@ static const char *families[] = {
     "looks_costumenumbername looks_backdropnumbername",
     "looks_nextcostume looks_nextbackdrop",
     "looks_switchbackdropto looks_switchbackdroptoandwait",
+    "motion_ifonedgebounce motion_setrotationstyle",
     "sound_play sound_playuntildone",
     "sound_changeeffectby sound_seteffectto",
     "sound_changevolumeby sound_setvolumeto",
     "event_broadcast event_broadcastandwait",
     "control_if control_if_else",
     "control_repeat_until control_while control_wait_until",
-    "control_repeat control_forever",
+    "control_repeat control_forever control_for_each",
     "sensing_mousex sensing_mousey",
     "operator_add operator_subtract operator_multiply operator_divide operator_mod",
-    "operator_gt operator_equals operator_lt",
+    "operator_gt operator_equals operator_lt operator_contains",
+    "operator_join operator_letter_of operator_length",
+    "sensing_touchingobject sensing_touchingcolor sensing_coloristouchingcolor",
+    "sensing_mousedown sensing_keypressed",
+    "sensing_timer sensing_dayssince2000 sensing_current",
+    "data_lengthoflist data_itemnumoflist data_itemoflist",
     "operator_and operator_or",
     "data_setvariableto data_changevariableby",
     "data_showvariable data_hidevariable",
     "data_addtolist data_insertatlist data_replaceitemoflist",
     "data_deleteoflist data_deletealloflist",
-    "data_itemoflist data_itemnumoflist",
     "data_showlist data_hidelist",
     "pen_penDown pen_penUp",
     "pen_setPenColorParamTo pen_changePenColorParamBy",
@@ -57,6 +62,12 @@ static QString describe(const BlockSpec &s) {
       words << p.text;
     else if (p.kind == Part::Icon)
       words << (p.text == "cw" ? "↻" : p.text == "ccw" ? "↺" : "");
+    else if (p.kind == Part::Input)
+      words << "○";
+    else if (p.kind == Part::Bool)
+      words << "◇";
+    else if (p.kind == Part::Field)
+      words << "▾";
   return words.join(' ').simplified();
 }
 void Workspace::switchMenu(QMenu &menu, const QString &id) {
@@ -76,11 +87,33 @@ void Workspace::switchMenu(QMenu &menu, const QString &id) {
     for (auto &o : QString(f).split(' '))
       ops << o.section(':', 0, 0);
     if (ops.contains(op))
-      found = ops;
+      for (auto &o : ops)
+        if (!found.contains(o))
+          found << o;
   }
-  if (found.isEmpty())
+  // Then every block of the category that fits in the same place and takes the
+  // same inputs.
+  auto sign = [](const BlockSpec &s) {
+    QStringList names;
+    for (auto &p : s.parts)
+      if (p.kind == Part::Input || p.kind == Part::Bool || p.kind == Part::Stmt)
+        names << QString::number(int(p.kind)) + p.name;
+    names.sort();
+    return names.join(',');
+  };
+  if (from->shape != Shape::Hat) {
+    auto mine = sign(*from);
+    int most = int(found.size()) + 24;
+    if (auto c = findCategory(from->category))
+      for (auto &o : c->palette)
+        if (auto to = findSpec(o); to && found.size() < most && !found.contains(o) && to->shape == from->shape && !to->hidden && sign(*to) == mine)
+          found << o;
+  }
+  if (!found.contains(op))
+    found.prepend(op);
+  if (found.size() < 2)
     return;
-  auto sub = menu.addMenu(T("Switch to"));
+  auto sub = menu.addMenu(icon("switch", Qt::white, 18), T("Switch to"));
   for (auto &o : found) {
     auto to = findSpec(o);
     if (!to || (o == op && !addonFlag("block-switching", "noop")) || (stage && to->spriteOnly))

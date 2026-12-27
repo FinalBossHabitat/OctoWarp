@@ -97,12 +97,16 @@ int main(int argc, char **argv) {
   if (portal)
     qputenv("QT_QPA_PLATFORMTHEME", "xdgdesktopportal");
 #endif
+  // Everything grows with the chosen size of the interface.
+  if (!qEnvironmentVariableIsSet("QT_SCALE_FACTOR") && !(argc > 1 && QByteArray(argv[1]).startsWith("--")))
+    qputenv("QT_SCALE_FACTOR", QByteArray::number(qBound(.75, QSettings("OctoWarp", "OctoWarp").value("interfaceSize", 120).toDouble() / 100, 3.)));
   QApplication app(argc, argv);
+  qunsetenv("QT_SCALE_FACTOR"); // not for the programs it starts
 #ifdef Q_OS_LINUX
   if (portal)
     qunsetenv("QT_QPA_PLATFORMTHEME");
 #endif
-  app.setWheelScrollLines(8);
+  setWheelSpeed(1);
   app.setApplicationName("OctoWarp");
   app.setStyle("Fusion");
   app.setWindowIcon(icon("logo", {}, 64));

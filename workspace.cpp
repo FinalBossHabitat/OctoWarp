@@ -1164,7 +1164,7 @@ void Workspace::glideOn() {
 void Workspace::wheelEvent(QWheelEvent *e) {
   closeEditor();
   bool wheel = e->pixelDelta().isNull();
-  QPointF d = wheel ? QPointF(e->angleDelta()) * 1.9 : QPointF(e->pixelDelta());
+  QPointF d = wheelPixels(e);
   if (e->modifiers() & Qt::ShiftModifier && !d.x())
     d = {d.y(), 0};
   auto pos = e->position();
@@ -1173,7 +1173,7 @@ void Workspace::wheelEvent(QWheelEvent *e) {
   if (!palette && e->modifiers() & Qt::ControlModifier) {
     glide = {};
     auto w = toWorld(pos);
-    zoom = qBound(.2, zoom * std::exp(d.y() * .0011), 4.);
+    zoom = qBound(.2, zoom * std::exp(d.y() / wheelSpeed() * .001), 4.);
     scroll = w - (pos - canvasRect().topLeft()) / zoom;
     clampScroll();
     update();

@@ -208,12 +208,16 @@ private:
   bool modified = false;
   int tab = 0;
   int stageWidth = 480; // set by dragging the divider
+  void preferencesDialog();
+  void applyPreferences();
+  QString stageSizeText() const;
   int dragFrom = 0;
   bool fullscreen = false, backpackOpen = false;
   Arr backpack;
   QHash<QString, QPixmap> thumbs;
   QHash<int, std::pair<Obj, qsizetype>> counted; // blocks of every target
   QString paintSignature, soundSignature;
+  bool smoothMotion = false;
   QHash<int, int> soundIndex, costumeIndex;
   QTimer clock, smooth, autosave;
   QElapsedTimer sinceStep;

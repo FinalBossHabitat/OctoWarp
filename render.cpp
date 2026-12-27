@@ -1,6 +1,7 @@
 #include "vector.h"
 #include "vm.h"
 #include <QFontDatabase>
+#include <QtConcurrent>
 #include <cmath>
 
 // ---------------------------------------------------------------- costumes
@@ -32,6 +33,19 @@ void Costume::load(Assets &assets) {
   } catch (const QString &) {
   }
 }
+bool Costume::later = false;
+static QImage draw(const SvgArt &art, QSizeF area) {
+  // Whole pixels, with the drawing kept at its exact scale.
+  QSize px(qMax(1, int(std::ceil(area.width()))), qMax(1, int(std::ceil(area.height()))));
+  if (px.width() > 8192 || px.height() > 8192)
+    return {};
+  QImage img(px, QImage::Format_ARGB32_Premultiplied);
+  img.fill(Qt::transparent);
+  QPainter p(&img);
+  p.setRenderHint(QPainter::Antialiasing);
+  art.render(p, QRectF(QPointF(), area));
+  return img;
+}
 const QImage &Costume::raster(double scale, double &actual) {
   if (!vector) {
     actual = resolution;
@@ -47,17 +61,30 @@ const QImage &Costume::raster(double scale, double &actual) {
     --level;
   actual = 1 << level;
   auto &img = levels[level];
+  if (img.isNull() && later && level > 0 && size.width() * size.height() * actual * actual > 4e5) {
+    // Large drawings are made ready beside the project, which goes on with a
+    // coarser picture until then.
+    if (job.isValid() && jobLevel == level && job.isFinished()) {
+      img = job.result();
+      job = {};
+    } else {
+      if (!job.isValid() || (jobLevel != level && job.isFinished())) {
+        jobLevel = level;
+        job = QtConcurrent::run([art = svg, area = size * actual] { return draw(*art, area); });
+      }
+      int other = 0;
+      for (auto it = levels.cbegin(); it != levels.cend(); ++it)
+        if (!it->isNull() && (other == 0 || (it.key() < level ? it.key() > other || other > level : other > level && it.key() < other)))
+          other = it.key();
+      return raster(1 << other, actual);
+    }
+  }
   if (img.isNull()) {
-    // Whole pixels, with the drawing kept at its exact scale.
-    QSize px(qMax(1, int(std::ceil(size.width() * actual))),
-             qMax(1, int(std::ceil(size.height() * actual))));
-    if (px.width() > 8192 || px.height() > 8192)
+    if (job.isRunning()) // a drawing is not made for two at once
+      job.waitForFinished();
+    img = draw(*svg, size * actual);
+    if (img.isNull())
       return none;
-    img = QImage(px, QImage::Format_ARGB32_Premultiplied);
-    img.fill(Qt::transparent);
-    QPainter p(&img);
-    p.setRenderHint(QPainter::Antialiasing);
-    svg->render(p, QRectF(QPointF(), size * actual));
   }
   return img;
 }
@@ -193,11 +220,13 @@ static void blendImage(QPainter &p, const QImage &img, const QString &mode) {
   }
   p.drawImage(QPointF(), img);
 }
-void VM::drawTarget(QPainter &p, Target &t, double scale, double lerp, bool plain) {
+// Works out what to draw for a target and where. With gpu the effects are left
+// to the graphics card where it knows them.
+bool VM::look(Target &t, double scale, double lerp, bool plain, bool gpu, Look &out) {
   QSizeF skin;
   QPointF center;
   if (!shape(t, skin, center))
-    return;
+    return false;
   double x = t.x, y = t.y, dir = t.dir, size = t.size;
   if (lerp < 1 && t.lastSeen && std::hypot(x - t.lastX, y - t.lastY) < 100) {
     x = t.lastX + (x - t.lastX) * lerp;
@@ -214,11 +243,12 @@ void VM::drawTarget(QPainter &p, Target &t, double scale, double lerp, bool plai
     dir = 90;
   }
   if (kx == 0 || ky == 0)
-    return;
+    return false;
   bool special = false;
   for (int i = 0; i < FxGhost; ++i)
     special |= t.fx[i] != 0;
-  bool vfx = !plain && ((t.vfx && t.vfx->any()) || (t.tint & 0xffffff) != 0xffffff);
+  bool tinted = !plain && (t.tint & 0xffffff) != 0xffffff;
+  bool vfx = !plain && ((t.vfx && t.vfx->any()) || (tinted && !gpu));
   double need = qMax(std::fabs(kx), std::fabs(ky)) * scale, actual;
   const QImage *img;
   if (t.words()) {
@@ -228,9 +258,10 @@ void VM::drawTarget(QPainter &p, Target &t, double scale, double lerp, bool plai
   } else
     img = &t.skin()->raster(need, actual);
   if (img->isNull())
-    return;
+    return false;
   auto source = [&] { return t.words() ? t.text->drawn.toUtf8() : t.skin()->key.toUtf8() + QByteArray::number(actual); };
-  if (special) {
+  bool rest = gpu && special && !vfx; // for the shader
+  if (special && !rest) {
     QByteArray key(reinterpret_cast<const char *>(t.fx), sizeof(double) * FxGhost);
     key += source();
     if (key != t.fxKey) {
@@ -268,29 +299,66 @@ void VM::drawTarget(QPainter &p, Target &t, double scale, double lerp, bool plai
     actual = res;
     center += QPointF(room, room);
   }
-  p.save();
-  if (!plain && !t.clip.isNull())
-    p.setClipRect(t.clip.translated(opt.width / 2., opt.height / 2.), Qt::IntersectClip);
-  p.translate(opt.width / 2. + x, opt.height / 2. - y);
+  out = {};
+  out.image = img;
+  out.skin = skin;
+  out.fx = rest ? t.fx : nullptr;
+  out.tint = tinted && !vfx ? t.tint : 0xffffffff;
+  out.fleeting = (vfx && t.vfx && t.vfx->moving()) || (special && !rest) || (t.words() && t.text->anim != TextLook::Still);
+  out.sharp = !smoothImages && !t.words() && !vfx && !t.skin()->vector;
+  if (!plain) {
+    out.blend = t.blend;
+    if (!t.clip.isNull())
+      out.clip = t.clip.translated(opt.width / 2., opt.height / 2.);
+  }
+  out.opacity = 1 - qBound(0., t.fx[FxGhost], 100.) / 100;
+  auto &m = out.place;
+  m.translate(opt.width / 2. + x, opt.height / 2. - y);
   if (t.rotation == Target::All && !t.stage())
-    p.rotate(dir - 90);
+    m.rotate(dir - 90);
   else if (t.rotation == Target::LeftRight && dir < 0)
-    p.scale(-1, 1);
-  p.scale(kx / actual, ky / actual);
-  p.translate(-center * actual);
-  if (t.fx[FxGhost] > 0)
-    p.setOpacity(p.opacity() * (1 - t.fx[FxGhost] / 100));
-  if (plain || t.blend == "default")
-    p.drawImage(QPointF(), *img);
+    m.scale(-1, 1);
+  m.scale(kx / actual, ky / actual);
+  m.translate(-center.x() * actual, -center.y() * actual);
+  return true;
+}
+void VM::drawTarget(QPainter &p, Target &t, double scale, double lerp, bool plain) {
+  Look l;
+  if (!look(t, scale, lerp, plain, false, l))
+    return;
+  p.save();
+  if (!l.clip.isNull())
+    p.setClipRect(l.clip, Qt::IntersectClip);
+  p.setTransform(l.place, true);
+  p.setOpacity(p.opacity() * l.opacity);
+  if (l.blend == "default")
+    p.drawImage(QPointF(), *l.image);
   else
-    blendImage(p, *img, t.blend);
+    blendImage(p, *l.image, l.blend);
   p.restore();
+}
+// Hands over everything on the stage from back to front.
+void VM::eachLook(double scale, double lerp, const std::function<void(const Look &)> &draw) {
+  for (size_t i = 0; i < order.size(); ++i) {
+    auto &t = *order[i];
+    Look l;
+    if (t.visible && t.fx[FxGhost] < 100 && look(t, scale, lerp, false, true, l))
+      draw(l);
+    if (!i && penUsed) {
+      endPen();
+      l = {};
+      l.image = &penLayer;
+      l.fleeting = true;
+      l.place.scale(double(opt.width) / penLayer.width(), double(opt.height) / penLayer.height());
+      draw(l);
+    }
+  }
 }
 void VM::paint(QPainter &p, double scale, double lerp) {
   p.setRenderHints(QPainter::SmoothPixmapTransform | QPainter::Antialiasing);
   for (size_t i = 0; i < order.size(); ++i) {
     auto &t = *order[i];
-    if (t.visible)
+    if (t.visible && t.fx[FxGhost] < 100)
       drawTarget(p, t, scale, lerp);
     if (!i && penUsed) {
       endPen();
@@ -311,7 +379,7 @@ QImage VM::snapshot(double scale) {
 
 // ---------------------------------------------------------------- collisions
 
-const Silhouette &VM::silhouette(Target &t) {
+const Silhouette &VM::silhouette(Target &t, bool colors) {
   QSizeF skin;
   QPointF center;
   if (!shape(t, skin, center)) {
@@ -330,6 +398,11 @@ const Silhouette &VM::silhouette(Target &t) {
   raw.size = t.size;
   raw.x = t.stretchX;
   raw.y = t.stretchY;
+  double fx[FxCount];
+  std::copy(t.fx, t.fx + FxCount, fx);
+  if (!colors) // they do not change the shape
+    t.fx[FxColor] = t.fx[FxBrightness] = 0;
+  auto back = qScopeGuard([&] { std::copy(fx, fx + FxCount, t.fx); });
   std::copy(t.fx, t.fx + FxGhost, raw.fx);
   QByteArray key(reinterpret_cast<const char *>(&raw), sizeof raw);
   key += words ? QByteArray::number(t.text->serial) + char(t.text->align) : t.skin()->key.toUtf8();
@@ -430,7 +503,7 @@ bool VM::touches(Target &a, Target &b) {
   return false;
 }
 bool VM::touchingColor(Target &t, QRgb color, const QRgb *mask) {
-  auto &s = silhouette(t);
+  auto &s = silhouette(t, mask);
   auto at = base(*this, t, s);
   auto r = s.tight.translated(at).intersected(QRect(0, 0, opt.width, opt.height));
   if (s.tight.isEmpty() || r.isEmpty())
@@ -450,7 +523,7 @@ bool VM::touchingColor(Target &t, QRgb color, const QRgb *mask) {
       if (o.visible && &o != &t) {
         bool near = o.stage();
         if (!near) {
-          auto &so = silhouette(o);
+          auto &so = silhouette(o, true);
           near = so.tight.translated(base(*this, o, so)).intersects(r);
         }
         if (near)

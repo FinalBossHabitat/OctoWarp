@@ -52,6 +52,16 @@ QFont blockFont(double px, int weight) {
   f.setHintingPreference(QFont::PreferNoHinting);
   return f;
 }
+static double speed = 1;
+double wheelSpeed() { return speed; }
+void setWheelSpeed(double times) {
+  speed = times;
+  // Lists and windows follow this setting of Qt.
+  QApplication::setWheelScrollLines(qMax(1, int(std::round(9 * times))));
+}
+QPointF wheelPixels(const QWheelEvent *e) {
+  return (e->pixelDelta().isNull() ? QPointF(e->angleDelta()) * 2.2 : QPointF(e->pixelDelta()) * 2.6) * speed;
+}
 QString styleSheet() {
   auto &t = current;
   auto css = [](QColor c) {
@@ -81,7 +91,8 @@ QLabel#head { font-weight:bold; font-size:11px; }
 QLineEdit, QSpinBox, QComboBox { background:@input; color:@text; border:1px solid @border; border-radius:16px; padding:0 12px; min-height:30px; font-weight:bold; selection-background-color:@accent; }
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border:1px solid @accent; }
 QLineEdit#find { border-radius:4px; font-weight:normal; min-height:22px; padding:0 6px; }
-QComboBox::drop-down { border:0; width:22px; }
+QComboBox::drop-down { border:0; width:26px; }
+QComboBox::down-arrow { image:url(:/down.svg); width:12px; height:12px; margin-right:8px; }
 QComboBox QAbstractItemView { background:@panel; color:@text; border:1px solid @border; selection-background-color:@accent; }
 QPlainTextEdit, QTextEdit { background:@input; color:@text; border:1px solid @border; border-radius:6px; selection-background-color:@accent; }
 QPushButton { background:transparent; border:1px solid @border; border-radius:4px; padding:6px 12px; font-weight:bold; }
@@ -98,6 +109,11 @@ QToolButton:disabled { color:@faint; }
 QToolButton#toolMenu { font-size:12px; font-weight:bold; padding:6px 8px; }
 QToolButton::menu-indicator { image:none; }
 QListWidget { background:transparent; border:0; outline:0; }
+QTreeWidget#layers { background:@input; color:@text; border:1px solid @border; border-radius:6px; outline:0; }
+QTreeWidget#layers::item { height:28px; border:0; }
+QTreeWidget#layers::item:hover { background:@soft; }
+QTreeWidget#layers::item:selected { background:@accent; color:white; }
+QTreeWidget#layers QLineEdit { border-radius:4px; min-height:0; padding:0 4px; }
 QTableWidget { background:@input; color:@text; border:1px solid @border; border-radius:4px; gridline-color:@border; outline:0; selection-background-color:@soft; selection-color:@text; }
 QTableWidget QLineEdit { border-radius:0; min-height:0; padding:0 3px; }
 QHeaderView { background:transparent; }
@@ -261,6 +277,7 @@ void drawIcon(QPainter &p, const QString &name, const QRectF &r, QColor color) {
       {"list", "<path S stroke-width='2.400' d='M9 6h12M9 12h12M9 18h12'/><circle F cx='4' cy='6' r='1.800'/><circle F cx='4' cy='12' r='1.800'/><circle F cx='4' cy='18' r='1.800'/>"},
       {"snap", "<path F fill-rule='evenodd' d='M4 3h5v9a3 3 0 006 0V3h5v9a8 8 0 01-16 0z'/><path S d='M4 7h5M15 7h5' opacity='.5'/>"},
       {"onion", "<path S d='M9 3h12v12H9z' opacity='.5'/><path S d='M6 6h12v12H6z' opacity='.75'/><path F d='M3 9h12v12H3z'/>"},
+      {"switch", "<path S stroke-width='2.4' d='M3 8h16M15 4l4 4-4 4M21 16H5M9 12l-4 4 4 4'/>"},
       {"folder", "<path F d='M2 5h7l2 2.500h11V20H2z'/>"},
       {"note", "<path F d='M9 4l12-2v14.500a3.500 3 0 11-2.500-2.900V7L11.500 8v10.500A3.500 3 0 119 15.600z'/>"},
       {"logo", "<g fill='none' stroke='#d34673' stroke-linecap='round' stroke-width='3'><path d='M7.500 14Q5 21 2.500 17M16.500 14Q19 21 21.500 17M10.500 14Q9.500 22 7 20M13.500 14Q14.500 22 17 20'/></g><rect x='3.500' y='1.500' width='17' height='15.500' rx='7.700' fill='#ff7081'/><g fill='#27203f'><ellipse cx='8.500' cy='10' rx='1.200' ry='1.900'/><ellipse cx='15.500' cy='10' rx='1.200' ry='1.900'/></g>"}};
@@ -342,7 +359,8 @@ void compactTools(QWidget *of, bool on) {
     if (w->property("wideOnly").toBool())
       w->setVisible(!on);
   for (auto b : of->findChildren<QToolButton *>()) {
-    if (b->text().isEmpty() || b->objectName() == "toolMenu" || b->toolButtonStyle() == Qt::ToolButtonTextBesideIcon)
+    if (b->text().isEmpty() || b->objectName() == "toolMenu" || b->toolButtonStyle() == Qt::ToolButtonTextBesideIcon ||
+        b->property("textOnly").toBool() || qobject_cast<ColorPicker *>(b->parentWidget()))
       continue;
     b->setToolButtonStyle(on ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextUnderIcon);
     b->setToolTip(on ? b->text() : QString());
@@ -548,9 +566,9 @@ ColorPicker::ColorPicker(QWidget *parent) : QFrame(parent, Qt::Popup) {
     auto b = systems[size_t(i)] = new QToolButton(this);
     b->setText(QStringList{"HSB", "RGB", "OKHSL"}[i]);
     b->setCheckable(true);
-    b->setGeometry(x, 12, i == 2 ? 62 : 50, 24);
+    b->setGeometry(x, 12, i == 2 ? 88 : 56, 24);
     b->setFocusPolicy(Qt::NoFocus);
-    b->setStyleSheet("font-weight:bold;");
+    b->setStyleSheet("font-weight:bold;padding:0;");
     x += b->width() + 4;
     group->addButton(b);
     connect(b, &QToolButton::clicked, this, [this, i] {

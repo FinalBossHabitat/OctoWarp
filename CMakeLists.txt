@@ -6,7 +6,7 @@ endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent Network Svg Qml)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent Network Svg Qml OpenGL OpenGLWidgets)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(ZIP REQUIRED IMPORTED_TARGET libzip)
 pkg_check_modules(SDL REQUIRED IMPORTED_TARGET sdl3)
@@ -14,7 +14,7 @@ pkg_check_modules(SNDFILE REQUIRED IMPORTED_TARGET sndfile)
 add_executable(octowarp WIN32
   main.cpp editor.cpp dialogs.cpp workspace.cpp blockview.cpp stage.cpp paint.cpp vector.cpp
   sounds.cpp ui.cpp vm.cpp prims.cpp render.cpp effects.cpp natives.cpp extensions.cpp specs.cpp
-  value.cpp audio.cpp project.cpp lang.cpp korean.cpp addons.cpp panels.cpp blocktools.cpp vectortools.cpp tables.cpp web.cpp)
+  value.cpp audio.cpp project.cpp lang.cpp korean.cpp addons.cpp panels.cpp blocktools.cpp vectortools.cpp tables.cpp web.cpp gpu.cpp layers.cpp)
 if(WIN32)
   enable_language(RC)
   target_sources(octowarp PRIVATE octowarp.rc)
@@ -23,8 +23,8 @@ endif()
 if(MSVC)
   target_compile_options(octowarp PRIVATE /utf-8 /Zc:__cplusplus /permissive- /bigobj)
 endif()
-qt_add_resources(octowarp assets PREFIX "/" FILES check.svg addons.json)
-target_link_libraries(octowarp PRIVATE Qt6::Widgets Qt6::Concurrent Qt6::Network Qt6::Svg Qt6::Qml
+qt_add_resources(octowarp assets PREFIX "/" FILES check.svg down.svg addons.json)
+target_link_libraries(octowarp PRIVATE Qt6::Widgets Qt6::Concurrent Qt6::Network Qt6::Svg Qt6::Qml Qt6::OpenGL Qt6::OpenGLWidgets
   PkgConfig::ZIP PkgConfig::SDL PkgConfig::SNDFILE)
 install(TARGETS octowarp)
 enable_testing()
