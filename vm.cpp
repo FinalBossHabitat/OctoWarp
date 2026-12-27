@@ -1453,7 +1453,68 @@ void VM::sync(const Project &project,
   }
   redraw = true;
 }
+// Costumes and sounds that scripts load belong to the project from then on, as
+// in TurboWarp.
+bool VM::flushAssets(Project &project) const {
+  bool any = false;
+  for (auto &t : order) {
+    int at = t->original && t->sprite->assetsChanged ? project.indexOf(t->sprite->uid) : -1;
+    if (at < 0)
+      continue;
+    any = true;
+    t->sprite->assetsChanged = false;
+    auto &j = project.targets[at];
+    // What the project knows already keeps its other details.
+    auto known = [&](const char *part) {
+      QHash<QString, Obj> all;
+      for (auto v : std::as_const(j)[QLatin1String(part)].toArray()) {
+        auto o = v.toObject();
+        auto key = assetKey(o);
+        all[key + '\n' + o["name"].toString()] = o;
+        if (!all.contains(key))
+          all[key] = o;
+      }
+      return all;
+    };
+    auto entry = [](const QHash<QString, Obj> &all, const QString &key, const QString &name) {
+      auto o = all.value(key + '\n' + name, all.value(key));
+      if (o.isEmpty())
+        o = Obj{{"assetId", key.section('.', 0, 0)}, {"md5ext", key}, {"dataFormat", key.section('.', -1)}};
+      o["name"] = name;
+      return o;
+    };
+    Arr list;
+    auto old = known("costumes");
+    for (auto &c : t->sprite->costumes) {
+      auto o = entry(old, c->key, c->name);
+      if (!o.contains("rotationCenterX")) {
+        // Loading moves the centre to the drawing's own origin.
+        auto center = c->loaded && c->vector ? c->center + c->box.topLeft() : c->center;
+        o["bitmapResolution"] = c->resolution;
+        o["rotationCenterX"] = center.x();
+        o["rotationCenterY"] = center.y();
+      }
+      list << o;
+    }
+    j["costumes"] = list;
+    j["currentCostume"] = qBound(0, t->costume, qMax(0, int(list.size()) - 1));
+    list = {};
+    old = known("sounds");
+    for (auto &s : t->sprite->sounds) {
+      auto o = entry(old, s.key, s.name);
+      if (!o.contains("rate")) {
+        o["format"] = "";
+        o["rate"] = 44100;
+        o["sampleCount"] = 0; // worked out when it is shown
+      }
+      list << o;
+    }
+    j["sounds"] = list;
+  }
+  return any;
+}
 void VM::flush(Project &project) const {
+  flushAssets(project);
   auto put = [](Obj &o, const char *key, const QJsonValue &v) {
     if (o.value(QLatin1String(key)) != v)
       o[QLatin1String(key)] = v;
@@ -1481,7 +1542,6 @@ void VM::flush(Project &project) const {
       } else
         put(j, "tempo", tempo);
       put(j, "volume", t->volume);
-      // Costumes that scripts added are not part of the project.
       put(j, "currentCostume", qBound(0, t->costume, qMax(0, int(j["costumes"].toArray().size()) - 1)));
       old << qMakePair(i, j["layerOrder"].toInt());
       auto vars = j["variables"].toObject();

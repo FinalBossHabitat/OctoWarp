@@ -91,12 +91,14 @@ void TileList::setTiles(const QVector<Tile> &t, int s) {
   arrange();
 }
 void TileList::resizeEvent(QResizeEvent *) { setMinimumHeight(heightForWidth(width())); }
-void TileList::paintEvent(QPaintEvent *) {
+void TileList::paintEvent(QPaintEvent *e) {
   QPainter p(this);
   p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
   auto &t = theme();
   auto draw = [&](int i, QRect box) {
     auto &d = tiles[i];
+    if (d.fill)
+      std::exchange(d.fill, nullptr)(d);
     auto r = QRectF(box);
     bool on = i == selected;
     QPainterPath shape;
@@ -138,6 +140,8 @@ void TileList::paintEvent(QPaintEvent *) {
   for (int i = 0; i < cells.size(); ++i) {
     auto &c = cells[i];
     auto r = QRectF(cellRect(i));
+    if (!r.adjusted(-12, -12, 12, 12).intersects(e->rect()))
+      continue;
     if (!c.folder.isEmpty()) {
       auto tint = t.accent;
       tint.setAlpha(c.tile < 0 ? 55 : 28);
@@ -1380,6 +1384,7 @@ void Editor::setTab(int i) {
   for (int k = 0; k < 4; ++k)
     tabs[k]->setIcon(icon(icons[k], k == i ? theme().accent : theme().text));
   if (!project.targets.isEmpty()) {
+    vm.flushAssets(project);
     refreshAssets();
     refreshVariables(true);
   }
@@ -1479,15 +1484,23 @@ void Editor::refreshAssets() {
     QVector<TileList::Tile> t;
     for (auto v : list) {
       auto c = v.toObject();
-      QSizeF s;
-      auto art = thumb(c, {80, 56});
-      try {
-        auto data = project.assets->get(assetKey(c));
-        s = c["dataFormat"] == "svg" ? svgBox(data, QSvgRenderer(readySvg(data))).size()
-                                     : QSizeF(QImage::fromData(data).size()) / qMax(1, c["bitmapResolution"].toInt(1));
-      } catch (QString) {
-      }
-      t << TileList::Tile{c["name"].toString(), QString("%1 x %2").arg(qCeil(s.width())).arg(qCeil(s.height())), art, true};
+      // There can be hundreds, so each is drawn when it scrolls into view.
+      t << TileList::Tile{c["name"].toString(), " ", {}, true, [this, c](TileList::Tile &tile) {
+        auto key = assetKey(c);
+        if (!artSizes.contains(key)) {
+          QSizeF s;
+          try {
+            auto data = project.assets->get(key);
+            s = c["dataFormat"] == "svg" ? svgBox(data, QSvgRenderer(readySvg(data))).size()
+                                         : QSizeF(QImage::fromData(data).size()) / qMax(1, c["bitmapResolution"].toInt(1));
+          } catch (QString) {
+          }
+          artSizes[key] = s;
+        }
+        auto s = artSizes[key];
+        tile.art = thumb(c, {80, 56});
+        tile.detail = QString("%1 x %2").arg(qCeil(s.width())).arg(qCeil(s.height()));
+      }};
     }
     int i = qBound(-1, target()["currentCostume"].toInt(), int(list.size()) - 1);
     costumes->canRemove = list.size() > 1;
@@ -1516,7 +1529,13 @@ void Editor::refreshAssets() {
     for (auto v : list) {
       auto s = v.toObject();
       double sec = s["sampleCount"].toDouble() / qMax(1., s["rate"].toDouble(44100));
-      t << TileList::Tile{s["name"].toString(), QString::number(sec, 'f', 2) + "s", soundThumb({48, 48}), true};
+      TileList::Tile tile{s["name"].toString(), QString::number(sec, 'f', 2) + "s", soundThumb({48, 48}), true, {}};
+      if (sec <= 0) // loaded by a script, so its length is not known yet
+        tile.fill = [this, s](TileList::Tile &x) {
+          if (auto clip = clipOf(s))
+            x.detail = QString::number(clip->seconds(), 'f', 2) + "s";
+        };
+      t << tile;
     }
     int i = qBound(-1, soundIndex.value(current), int(list.size()) - 1);
     sounds->setTiles(t, i);
@@ -1611,6 +1630,8 @@ void Editor::tick() {
     cloneLabel->setVisible(n && addonOn("clones"));
     cloneLabel->setText(addonFlag("clones", "showicononly") ? "⧉ " + QString::number(n) : T("Clones: %1").arg(n));
   }
+  if (frame % 30 == 0 && !fullscreen && (tab == 1 || tab == 2) && vm.flushAssets(project))
+    refreshAssets();
   stage->canDrag = !addonOn("disable-stage-drag-select") || (addonValue("disable-stage-drag-select", "drag_while_stopped").toBool() && !now);
 }
 void Editor::selectTarget(int uid) {

@@ -50,6 +50,8 @@ struct Look {
   QString blend = "default";
   QRectF clip;
   bool fleeting = false, sharp = false; // changes every frame; keep its pixels square
+  const struct Vfx *vfx = nullptr; // effects left to the graphics card
+  double room = 0, grain = 1;      // space around the skin; pixels per unit of their noise
 };
 
 struct SoundDef {
@@ -144,6 +146,7 @@ struct Sprite {
   bool stage = false;
   QVector<CostumeP> costumes;
   QVector<SoundDef> sounds;
+  bool assetsChanged = false; // scripts added, removed or renamed some
   UnitP unit;
   QStringList varIds, listIds; // slot order, only ever appended to
 };
@@ -194,6 +197,8 @@ struct Vfx {
   QRgb ink[InkEnd];
   double time = 0, flow[2] = {};
   int serial = 0;
+  int seen = -1;         // the serial last drawn
+  double changedAt = 0;  // and when it changed
   Vfx() { reset(); }
   void reset();
   bool any() const;
@@ -323,6 +328,8 @@ public:
   // set of sprites is compared; with keys those parts of a sprite reload.
   void sync(const Project &project, const QHash<int, QSet<QString>> &changed);
   void flush(Project &project) const; // live state back into the JSON
+  bool flushAssets(Project &project) const; // costumes and sounds that scripts changed
+  bool shaderVfx = false; // the graphics card can draw Vfx
 
   void greenFlag();
   void stopAll();

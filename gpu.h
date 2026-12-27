@@ -40,10 +40,11 @@ private:
 
   VM &vm;
   Paint above;
-  std::unique_ptr<QOpenGLShaderProgram> plain, fancy, *now = nullptr;
+  std::unique_ptr<QOpenGLShaderProgram> plain, fancy, effects, *now = nullptr;
   QHash<qint64, Texture> textures;
   qint64 bytes = 0;
   int frame = 0;
+  void setVfx(QOpenGLShaderProgram &p, const Look &l);
   GLuint corners = 0;
   bool works = false;
 };

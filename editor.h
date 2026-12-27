@@ -13,6 +13,7 @@ public:
     QString name, detail;
     QPixmap art;
     bool number = false;
+    std::function<void(Tile &)> fill; // makes the rest once the tile is seen
   };
   explicit TileList(QSize tile, QWidget *parent = nullptr);
   void setTiles(const QVector<Tile> &t, int selected = -1);
@@ -216,6 +217,7 @@ private:
   bool fullscreen = false, backpackOpen = false;
   Arr backpack;
   QHash<QString, QPixmap> thumbs;
+  QHash<QString, QSizeF> artSizes;
   QHash<int, std::pair<Obj, qsizetype>> counted; // blocks of every target
   QString paintSignature, soundSignature;
   bool smoothMotion = false;

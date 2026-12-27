@@ -449,6 +449,7 @@ bool addCostumeTo(Ctx &c, const QString &name, const Source &source) {
   if (cx != -1 || cy != -1)
     made->center = {cx, cy};
   c.t.sprite->costumes << made;
+  c.t.sprite->assetsChanged = true;
   return true;
 }
 bool addSoundTo(Ctx &c, const QString &name, const Source &source) {
@@ -461,6 +462,7 @@ bool addSoundTo(Ctx &c, const QString &name, const Source &source) {
     names << o.name;
   auto id = c.vm.assets->put(data, format);
   c.t.sprite->sounds << SoundDef{uniqueIn(names, name), id + "." + format, {}, false};
+  c.t.sprite->assetsChanged = true;
   return true;
 }
 int costumeAt(Ctx &c, const QString &name) {
@@ -1239,6 +1241,7 @@ void addNativePrimitives(QHash<QString, PrimDef> &t) {
         if (i < 0 || all.size() < 2)
           return {};
         all.removeAt(i);
+        c.t.sprite->assetsChanged = true;
         for (auto &o : c.vm.order)
           if (o->sprite == c.t.sprite && (o->costume > i || o->costume >= all.size()))
             --o->costume;
@@ -1246,9 +1249,9 @@ void addNativePrimitives(QHash<QString, PrimDef> &t) {
         return {};
       },
       {"COSTUME"}};
-  t["AssetsManager_deleteSound"] = {DO { if (int i = soundAt(c, a[0].str()); i >= 0) c.t.sprite->sounds.removeAt(i); return {}; }, {"SOUND"}};
-  t["AssetsManager_renameCostume"] = {DO { if (int i = costumeAt(c, a[0].str()); i >= 0) c.t.sprite->costumes[i]->name = a[1].str(); return {}; }, {"COSTUME", "NAME"}};
-  t["AssetsManager_renameSound"] = {DO { if (int i = soundAt(c, a[0].str()); i >= 0) c.t.sprite->sounds[i].name = a[1].str(); return {}; }, {"SOUND", "NAME"}};
+  t["AssetsManager_deleteSound"] = {DO { if (int i = soundAt(c, a[0].str()); i >= 0) { c.t.sprite->sounds.removeAt(i); c.t.sprite->assetsChanged = true; } return {}; }, {"SOUND"}};
+  t["AssetsManager_renameCostume"] = {DO { if (int i = costumeAt(c, a[0].str()); i >= 0) { c.t.sprite->costumes[i]->name = a[1].str(); c.t.sprite->assetsChanged = true; } return {}; }, {"COSTUME", "NAME"}};
+  t["AssetsManager_renameSound"] = {DO { if (int i = soundAt(c, a[0].str()); i >= 0) { c.t.sprite->sounds[i].name = a[1].str(); c.t.sprite->assetsChanged = true; } return {}; }, {"SOUND", "NAME"}};
   t["AssetsManager_getAllCostumes"] = {DO { IGNORE; QStringList l; for (auto &o : c.t.sprite->costumes) l << o->name; return names(l); }, {}};
   t["AssetsManager_getAllSounds"] = {DO { IGNORE; QStringList l; for (auto &o : c.t.sprite->sounds) l << o.name; return names(l); }, {}};
   t["AssetsManager_getAllSprites"] = {DO { IGNORE; QStringList l; for (auto &o : c.vm.order) if (o->original && !o->stage()) l << o->sprite->name; return names(l); }, {}};

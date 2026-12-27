@@ -271,14 +271,28 @@ bool VM::look(Target &t, double scale, double lerp, bool plain, bool gpu, Look &
     }
     img = &t.fxImage;
   }
-  if (vfx) {
+  bool card = vfx && gpu && shaderVfx; // drawn by GpuStage
+  double room = 0, grain = 1;
+  if (card) {
+    room = t.vfx->pad();
+    grain = qMin(need, 1.25 * qMax(1., need / scale));
+    center += QPointF(room, room);
+  } else if (vfx) {
     bool any = t.vfx && t.vfx->any();
-    double room = any ? t.vfx->pad() : 0, res = actual;
+    room = any ? t.vfx->pad() : 0;
+    double res = actual;
     if (any) {
       // Moving effects are redrawn every frame, so they stay near stage size.
-      res = qMin(need, t.vfx->moving() ? 1.25 * qMax(1., need / scale) : 4.);
+      // The same goes for those that scripts keep changing.
+      auto &v = *t.vfx;
+      if (v.seen != v.serial) {
+        v.changedAt = v.seen < 0 ? -1e9 : now();
+        v.seen = v.serial;
+      }
+      bool busy = v.moving() || now() - v.changedAt < 200;
+      res = qMin(need, busy ? 1.25 * qMax(1., need / scale) : 4.);
       double area = (skin.width() + 2 * room) * (skin.height() + 2 * room);
-      res = qBound(.05, qMin(res, std::sqrt((t.vfx->moving() ? 6e5 : 2e6) / area)), 10.);
+      res = qBound(.05, qMin(res, std::sqrt((busy ? 6e5 : 2e6) / area)), 10.);
     }
     auto key = source() + (special ? t.fxKey : QByteArray()) + QByteArray::number(t.tint) + '|' + QByteArray::number(res) + '|' +
                QByteArray::number(any ? t.vfx->serial : 0) + '|' + QByteArray::number(quintptr(any ? t.vfx.get() : nullptr));
@@ -304,8 +318,13 @@ bool VM::look(Target &t, double scale, double lerp, bool plain, bool gpu, Look &
   out.image = img;
   out.skin = skin;
   out.fx = rest ? t.fx : nullptr;
-  out.tint = tinted && !vfx ? t.tint : 0xffffffff;
-  out.fleeting = (vfx && t.vfx && t.vfx->moving()) || (special && !rest) || (t.words() && t.text->anim != TextLook::Still);
+  out.tint = tinted && (card || !vfx) ? t.tint : 0xffffffff;
+  if (card) {
+    out.vfx = t.vfx.get();
+    out.room = room;
+    out.grain = grain;
+  }
+  out.fleeting = (vfx && !card && t.vfx && t.vfx->moving()) || (special && !rest) || (t.words() && t.text->anim != TextLook::Still);
   out.sharp = !smoothImages && !t.words() && !vfx && !t.skin()->vector;
   if (!plain) {
     out.blend = t.blend;
