@@ -2309,7 +2309,11 @@ void PaintCanvas::removeSelected() {
 void PaintCanvas::flip(bool horizontal) {
   if (!vector) {
     auto &img = floating.isNull() ? image : floating;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
     img = img.flipped(horizontal ? Qt::Horizontal : Qt::Vertical);
+#else
+    img = img.mirrored(horizontal, !horizontal);
+#endif
     if (floating.isNull())
       emitChange();
     update();
