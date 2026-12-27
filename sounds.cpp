@@ -4,17 +4,36 @@
 SoundEditor::SoundEditor(Mixer &m, QWidget *parent) : QWidget(parent), mixer(m) {
   auto outer = new QVBoxLayout(this);
   outer->setContentsMargins(12, 12, 12, 12);
-  empty = new QLabel(T("No sounds yet. Use the button at the bottom left to add one."));
-  empty->setObjectName("hint");
-  empty->setAlignment(Qt::AlignCenter);
+  empty = new QWidget;
+  auto none = new QVBoxLayout(empty);
+  auto hint = new QLabel(T("This sprite has no sounds yet."));
+  hint->setObjectName("hint");
+  hint->setAlignment(Qt::AlignCenter);
+  none->addStretch();
+  none->addWidget(hint);
+  auto ways = new QHBoxLayout;
+  none->addSpacing(8);
+  none->addLayout(ways);
+  none->addStretch();
+  ways->addStretch();
+  for (auto [glyph, label, what] : {std::tuple{"upload", "Upload Sound", &SoundEditor::uploadWanted},
+                                    std::tuple{"record", "Record", &SoundEditor::recordWanted}}) {
+    auto b = new QPushButton(T(label));
+    b->setIcon(icon(glyph));
+    connect(b, &QPushButton::clicked, this, what);
+    ways->addWidget(b);
+  }
+  ways->addStretch();
   outer->addWidget(empty, 1);
   content = new QWidget;
   outer->addWidget(content, 1);
   auto l = new QVBoxLayout(content);
   l->setContentsMargins(0, 0, 0, 0);
-  l->setSpacing(12);
-  auto row = new QHBoxLayout;
-  l->addLayout(row);
+  l->setSpacing(14);
+  tools = new QWidget;
+  l->addWidget(tools);
+  auto row = new QHBoxLayout(tools);
+  row->setContentsMargins(0, 0, 0, 0);
   auto head = new QLabel(T("Sound"));
   head->setObjectName("head");
   head->setProperty("wideOnly", true);
@@ -25,7 +44,7 @@ SoundEditor::SoundEditor(Mixer &m, QWidget *parent) : QWidget(parent), mixer(m) 
   name->setAccessibleName(T("Sound name"));
   row->addWidget(name);
   connect(name, &QLineEdit::editingFinished, this, [this] { emit renamed(name->text()); });
-  auto tool = [this](QBoxLayout *to, const QString &icon, const QString &label,
+  auto tool = [this](QLayout *to, const QString &icon, const QString &label,
                      std::function<void()> fn) {
     auto b = new QToolButton;
     b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
@@ -33,6 +52,8 @@ SoundEditor::SoundEditor(Mixer &m, QWidget *parent) : QWidget(parent), mixer(m) 
     b->setIconSize({22, 22});
     b->setFocusPolicy(Qt::NoFocus);
     b->setAccessibleName(label);
+    if (to != tools->layout())
+      b->setMinimumWidth(58);
     connect(b, &QToolButton::clicked, this, fn);
     icons << qMakePair(b, icon);
     to->addWidget(b);
@@ -100,14 +121,28 @@ SoundEditor::SoundEditor(Mixer &m, QWidget *parent) : QWidget(parent), mixer(m) 
   });
   row->addStretch();
   wave = new QWidget;
-  wave->setMinimumHeight(160);
+  wave->setMinimumHeight(110);
+  wave->setMaximumHeight(210);
+  wave->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   wave->installEventFilter(this);
   wave->setCursor(Qt::IBeamCursor);
   l->addWidget(wave, 1);
-  auto controls = new QHBoxLayout;
-  l->addLayout(controls);
-  play = tool(controls, "play", T("Play"), [this] { togglePlay(); });
-  controls->addSpacing(10);
+  auto lower = new QHBoxLayout;
+  lower->setSpacing(14);
+  l->addLayout(lower);
+  play = new QPushButton;
+  play->setFixedSize(56, 56);
+  play->setIconSize({26, 26});
+  play->setFocusPolicy(Qt::NoFocus);
+  play->setCursor(Qt::PointingHandCursor);
+  connect(play, &QPushButton::clicked, this, [this] { togglePlay(); });
+  lower->addWidget(play, 0, Qt::AlignTop);
+  auto effects = new QWidget;
+  auto controls = new FlowLayout(effects, 6);
+  auto fit = effects->sizePolicy();
+  fit.setHeightForWidth(true);
+  effects->setSizePolicy(fit);
+  lower->addWidget(effects, 1);
   auto speed = [this](double f) {
     return [f](std::vector<float> &d, int ch, int) {
       auto n = qint64(d.size()) / ch;
@@ -167,10 +202,10 @@ SoundEditor::SoundEditor(Mixer &m, QWidget *parent) : QWidget(parent), mixer(m) 
         d[i] = qBound(-1.f, d[i] + d[i - step] * .45f, 1.f);
     });
   });
-  controls->addStretch();
   info = new QLabel;
   info->setObjectName("hint");
   l->addWidget(info);
+  l->addStretch();
   ticker.setInterval(30);
   connect(&ticker, &QTimer::timeout, this, [this] {
     if (!mixer.playing(voice)) {
@@ -184,9 +219,12 @@ SoundEditor::SoundEditor(Mixer &m, QWidget *parent) : QWidget(parent), mixer(m) 
 }
 void SoundEditor::restyle() {
   for (auto &i : icons)
-    i.first->setIcon(icon(i.first == play && voice ? "stopsquare" : i.second,
-                          i.first == play ? theme().accent : theme().dark ? QColor("#99aacc") : theme().accent));
-  play->setText(voice ? T("Stop") : T("Play"));
+    i.first->setIcon(icon(i.second, theme().dark ? QColor("#99aacc") : theme().accent));
+  play->setIcon(icon(voice ? "stopsquare" : "play", Qt::white));
+  play->setStyleSheet(QString("QPushButton{background:%1;border:4px solid %2;border-radius:28px;}QPushButton:hover{background:%3;}")
+                          .arg(theme().accent.name(), theme().accent.lighter(theme().dark ? 70 : 165).name(), theme().accent.lighter(108).name()));
+  play->setToolTip(voice ? T("Stop") : T("Play"));
+  play->setAccessibleName(play->toolTip());
   wave->update();
 }
 void SoundEditor::setSound(const QString &label, ClipP c) {

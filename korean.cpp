@@ -429,7 +429,7 @@ static const Korean texts{
     {"Convert to Vector", "벡터로 바꾸기"},
     {"Type text", "글자 입력"},
     {"Sans Serif", "Sans Serif"},
-    {"No sounds yet. Use the button at the bottom left to add one.", "소리가 아직 없습니다. 왼쪽 아래 버튼으로 추가하세요."},
+    {"This sprite has no sounds yet.", "이 스프라이트에는 아직 소리가 없습니다."},
     {"Sound", "소리"},
     {"Sound name", "소리 이름"},
     {"Undo sound edit", "소리 편집 되돌리기"},

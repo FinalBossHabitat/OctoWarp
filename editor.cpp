@@ -840,12 +840,12 @@ QWidget *Editor::buildLeft() {
     h->addWidget(editor, 1);
     pages->addWidget(p);
   };
-  AddButton *addCostume, *addSound;
+  AddButton *addSound;
   paint = new PaintEditor;
   paint->sampler = [this](QPoint g) { return stage->pickColor(g); };
-  page(costumes, addCostume, "sprite", paint);
-  addCostume->addChoice("brush", T("Paint"), [this] { paintNew(false); });
-  addCostume->addChoice("upload", T("Upload"), [this] { uploadCostume(false); });
+  page(costumes, addArt, "sprite", paint);
+  addArt->addChoice("brush", T("Paint"), [this] { paintNew(false); });
+  addArt->addChoice("upload", T("Upload"), [this] { uploadCostume(false); });
   connect(paint, &PaintEditor::edited, this, [this](const QByteArray &data, const QString &format, QPointF center, int res) {
     int i = costumes->selected;
     edit(T("Edit costume"), current, [&] {
@@ -867,6 +867,8 @@ QWidget *Editor::buildLeft() {
   page(sounds, addSound, "addsound", sound);
   addSound->addChoice("upload", T("Upload Sound"), [this] { uploadSound(); });
   addSound->addChoice("record", T("Record"), [this] { record(); });
+  connect(sound, &SoundEditor::uploadWanted, this, [this] { uploadSound(); });
+  connect(sound, &SoundEditor::recordWanted, this, [this] { record(); });
   connect(sound, &SoundEditor::renamed, this, [this](const QString &n) { renameAsset("sounds", sounds->selected, n); });
   connect(sound, &SoundEditor::edited, this, [this](ClipP clip, const QString &label) {
     if (!clip)
@@ -1413,6 +1415,7 @@ ClipP Editor::clipOf(const Obj &s) {
 void Editor::refreshAssets() {
   bool back = onStage();
   tabs[1]->setText(back ? T("Backdrops") : T("Costumes"));
+  addArt->setGlyph(back ? "backdrop" : "sprite");
   if (tab == 1) {
     auto list = target()["costumes"].toArray();
     QVector<TileList::Tile> t;

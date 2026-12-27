@@ -17,6 +17,27 @@ void drawIcon(QPainter &p, const QString &name, const QRectF &r, QColor color);
 
 // Tool buttons without their labels, for rows that would not fit otherwise.
 void compactTools(QWidget *of, bool on);
+// Places widgets next to each other and continues in another row when full.
+class FlowLayout : public QLayout {
+public:
+  explicit FlowLayout(QWidget *parent = nullptr, int gap = 4);
+  ~FlowLayout() override;
+  void addItem(QLayoutItem *i) override { items << i; }
+  int count() const override { return int(items.size()); }
+  QLayoutItem *itemAt(int i) const override { return items.value(i); }
+  QLayoutItem *takeAt(int i) override { return i >= 0 && i < items.size() ? items.takeAt(i) : nullptr; }
+  Qt::Orientations expandingDirections() const override { return {}; }
+  bool hasHeightForWidth() const override { return true; }
+  int heightForWidth(int w) const override { return place(QRect(0, 0, w, 0), false); }
+  QSize sizeHint() const override;
+  QSize minimumSize() const override;
+  void setGeometry(const QRect &r) override;
+
+private:
+  int place(const QRect &r, bool move) const;
+  QList<QLayoutItem *> items;
+  int gap;
+};
 QPushButton *flatButton(const QString &iconName, const QString &tip, int size = 32,
                         QColor color = {});
 
@@ -25,6 +46,7 @@ class AddButton : public QToolButton {
   Q_OBJECT
 public:
   AddButton(const QString &iconName, QWidget *parent);
+  void setGlyph(const QString &iconName) { name = iconName; update(); }
   void addChoice(const QString &iconName, const QString &label,
                  std::function<void()> fn);
   void place();

@@ -14,10 +14,12 @@ public:
 signals:
   void edited(ClipP clip, QString label);
   void renamed(QString name);
+  void uploadWanted();
+  void recordWanted();
 
 protected:
   bool eventFilter(QObject *o, QEvent *e) override;
-  void resizeEvent(QResizeEvent *) override { compactTools(this, width() < 660); }
+  void resizeEvent(QResizeEvent *) override { compactTools(tools, width() < 560); }
 
 private:
   void apply(const QString &label, std::function<void(std::vector<float> &, int channels, int rate)> fn,
@@ -32,9 +34,10 @@ private:
   QVector<ClipP> undo, redo;
   ClipP copied;
   QLineEdit *name;
-  QWidget *wave, *content;
-  QLabel *info, *empty;
-  QToolButton *play, *undoButton, *redoButton, *paste;
+  QWidget *wave, *content, *tools, *empty;
+  QLabel *info;
+  QPushButton *play;
+  QToolButton *undoButton, *redoButton, *paste;
   QVector<QPair<QToolButton *, QString>> icons;
   double from = 0, to = 0, anchor = 0; // selection, 0..1
   int voice = 0;

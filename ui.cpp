@@ -322,6 +322,56 @@ QPushButton *flatButton(const QString &iconName, const QString &tip, int size,
   return b;
 }
 
+FlowLayout::FlowLayout(QWidget *parent, int g) : QLayout(parent), gap(g) { setContentsMargins(0, 0, 0, 0); }
+FlowLayout::~FlowLayout() {
+  while (!items.isEmpty())
+    delete items.takeFirst();
+}
+QSize FlowLayout::minimumSize() const {
+  QSize s;
+  for (auto i : items)
+    s = s.expandedTo(i->minimumSize());
+  return s;
+}
+QSize FlowLayout::sizeHint() const {
+  QSize s;
+  for (auto i : items)
+    if (!i->isEmpty())
+      s = {s.width() + i->sizeHint().width() + gap, qMax(s.height(), i->sizeHint().height())};
+  return s;
+}
+void FlowLayout::setGeometry(const QRect &r) {
+  QLayout::setGeometry(r);
+  place(r, true);
+}
+int FlowLayout::place(const QRect &r, bool move) const {
+  // Rows are filled first, so everything in a row can be centred in it.
+  int y = r.y(), x = r.x(), high = 0;
+  QList<QPair<QLayoutItem *, int>> row;
+  auto finish = [&] {
+    if (move)
+      for (auto &[i, at] : row)
+        i->setGeometry(QRect(QPoint(at, y + (high - i->sizeHint().height()) / 2), i->sizeHint()));
+    row.clear();
+  };
+  for (auto i : items) {
+    if (i->isEmpty())
+      continue;
+    auto s = i->sizeHint();
+    if (!row.isEmpty() && x + s.width() > r.right() + 1) {
+      finish();
+      y += high + gap;
+      x = r.x();
+      high = 0;
+    }
+    row << qMakePair(i, x);
+    x += s.width() + gap;
+    high = qMax(high, s.height());
+  }
+  finish();
+  return y + high - r.y();
+}
+
 AddButton::AddButton(const QString &iconName, QWidget *parent)
     : QToolButton(parent), name(iconName) {
   setFixedSize(54, 54);

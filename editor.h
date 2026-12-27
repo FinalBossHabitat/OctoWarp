@@ -226,6 +226,7 @@ private:
   Workspace *workspace = nullptr;
   StageView *stage = nullptr;
   PaintEditor *paint = nullptr;
+  AddButton *addArt = nullptr;
   SoundEditor *sound = nullptr;
   TileList *costumes = nullptr, *sounds = nullptr, *sprites = nullptr, *stageTile = nullptr, *pack = nullptr;
   QWidget *packBody = nullptr;
