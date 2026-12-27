@@ -153,6 +153,9 @@ private:
   QVector<Comment> notes;
   std::vector<FlyItem> fly;
   double flyHeight = 0, flyScroll = 0;
+  double columnScroll = 0; // of the categories, when they do not all fit
+  QString columnFor;
+  double categoryStep(qsizetype count) const;
   QString category = "motion";
   double zoom = .675;
   QPointF scroll{0, 0}; // world coordinate at the canvas' top left

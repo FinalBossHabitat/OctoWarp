@@ -90,6 +90,21 @@ static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
   }
   return 0;
 }
+#ifdef Q_OS_WIN
+extern "C" __declspec(dllimport) int __stdcall GetSystemMetrics(int);
+#endif
+// The scale cannot change once the program has started, so the screen is measured before.
+static QSize screenSize(int argc, char **argv) {
+#ifdef Q_OS_WIN
+  Q_UNUSED(argc)
+  Q_UNUSED(argv)
+  return {GetSystemMetrics(0), GetSystemMetrics(1)};
+#else
+  std::vector<char *> copy(argv, argv + argc + 1);
+  QGuiApplication probe(argc, copy.data());
+  return probe.primaryScreen() ? probe.primaryScreen()->size() : QSize();
+#endif
+}
 int main(int argc, char **argv) {
 #ifdef Q_OS_LINUX
   // Files are picked in the desktop's own window, as in other apps.
@@ -99,13 +114,18 @@ int main(int argc, char **argv) {
 #endif
   // Everything grows with the chosen size of the interface.
   if (!qEnvironmentVariableIsSet("QT_SCALE_FACTOR") && !(argc > 1 && QByteArray(argv[1]).startsWith("--")))
-    qputenv("QT_SCALE_FACTOR", QByteArray::number(qBound(.75, QSettings("OctoWarp", "OctoWarp").value("interfaceSize", 120).toDouble() / 100, 3.)));
+  {
+    double chosen = QSettings("OctoWarp", "OctoWarp").value("interfaceSize", 0).toDouble() / 100;
+    qputenv("QT_SCALE_FACTOR", QByteArray::number(chosen > 0 ? qBound(.75, chosen, 3.) : fittingScale(screenSize(argc, argv))));
+  }
   QApplication app(argc, argv);
   qunsetenv("QT_SCALE_FACTOR"); // not for the programs it starts
 #ifdef Q_OS_LINUX
   if (portal)
     qunsetenv("QT_QPA_PLATFORMTHEME");
 #endif
+  if (argc > 1 && QByteArray(argv[1]).startsWith("--")) // tests leave the user's settings alone
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, QDir::tempPath() + "/octowarp-test");
   setWheelSpeed(1);
   app.setApplicationName("OctoWarp");
   app.setStyle("Fusion");

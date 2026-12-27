@@ -52,6 +52,12 @@ QFont blockFont(double px, int weight) {
   f.setHintingPreference(QFont::PreferNoHinting);
   return f;
 }
+double fittingScale(QSize screen) {
+  if (screen.isEmpty())
+    return 1.2;
+  double s = qMin(screen.width() / 1600., screen.height() / 900.);
+  return qBound(1., std::round(s * 20) / 20, 3.);
+}
 QString programPath() {
   // The program inside an AppImage is gone once the AppImage ends.
   auto image = qEnvironmentVariable("APPIMAGE");
@@ -222,7 +228,8 @@ void drawIcon(QPainter &p, const QString &name, const QRectF &r, QColor color) {
       {"zoomin", "<circle S cx='10.500' cy='10.500' r='7.500'/><path S d='M16 16l5 5M7 10.500h7M10.500 7v7'/>"},
       {"zoomout", "<circle S cx='10.500' cy='10.500' r='7.500'/><path S d='M16 16l5 5M7 10.500h7'/>"},
       {"equal", "<path S stroke-width='2.400' d='M6 9h12M6 15h12'/>"},
-      {"penpoint", "<path F fill-rule='evenodd' d='M12 1l6 11-4 6h-4l-4-6zM11 5v6a2 2 0 102 0V5zM8 20h8v3H8z'/>"},
+      {"cut", "<circle S cx='6' cy='18' r='3'/><circle S cx='18' cy='18' r='3'/><path S d='M8 15.500L17 3M16 15.500L7 3'/>"},
+      {"outlinepen", "<path F d='M17 1.500l5.500 5.500L13 16.500l-7 1.500 1.500-7z'/><path S stroke-width='2.200' d='M2 21c3-3 5 2 8.500 0s5-1.500 8.500 0'/>"},
       {"polygon", "<path S stroke-width='2.400' d='M12 2.500l9.500 7-3.600 11.500H6.100L2.500 9.500z'/>"},
       {"shapes", "<path F d='M12 1l5.500 9h-11zM2 13h9v9H2zM18 12.500a5 5 0 110 10 5 5 0 010-10z'/>"},
       {"arrow", "<path F d='M2 9.500h11V4l9.500 8-9.500 8v-5.500H2z'/>"},
@@ -646,6 +653,7 @@ void ColorPicker::open(QColor c, const QPoint &global, bool allowNone, bool allo
   none = allowNone;
   alpha = allowAlpha;
   sampling = used = false;
+  unsetCursor();
   c = c.isValid() ? c : QColor("#9966ff");
   if (!alpha || !c.alpha()) // choosing a colour after "none" should show it
     c.setAlpha(255);
@@ -801,6 +809,7 @@ void ColorPicker::mousePressEvent(QMouseEvent *e) {
   auto pt = e->pos();
   if (sampling) {
     sampling = false;
+    unsetCursor();
     dropper->setChecked(false);
     auto c = sampler ? sampler(e->globalPosition().toPoint()) : QColor();
     if (c.isValid()) {
@@ -831,6 +840,24 @@ void ColorPicker::mousePressEvent(QMouseEvent *e) {
   apply(pt);
 }
 void ColorPicker::mouseMoveEvent(QMouseEvent *e) {
+  if (sampling) { // the cursor shows the color that a click would take
+    auto c = sampler ? sampler(e->globalPosition().toPoint()) : QColor();
+    QPixmap art(48, 48);
+    art.fill(Qt::transparent);
+    QPainter p(&art);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(Qt::black, 1.5));
+    p.drawLine(1, 7, 13, 7);
+    p.drawLine(7, 1, 7, 13);
+    p.setPen(QPen(Qt::white, 3));
+    p.setBrush(c.isValid() ? c : QColor(128, 128, 128));
+    p.drawEllipse(QPointF(30, 30), 14, 14);
+    p.setPen(QPen(Qt::black, 1));
+    p.setBrush(Qt::NoBrush);
+    p.drawEllipse(QPointF(30, 30), 15.5, 15.5);
+    setCursor(QCursor(art, 7, 7));
+    return;
+  }
   if (e->buttons() & Qt::LeftButton)
     apply(e->pos());
 }
@@ -869,6 +896,26 @@ Modal::Modal(QWidget *parent, const QString &title, QSize size)
     resize(size);
   else
     setMinimumWidth(size.width());
+}
+void Modal::showEvent(QShowEvent *e) {
+  auto room = screen()->availableSize() * .94;
+  if (sizeHint().height() > room.height() && !findChild<QScrollArea *>("tall")) {
+    // Taller than the screen: the content scrolls.
+    auto content = body->parentWidget();
+    int wide = qMax(content->sizeHint().width(), minimumWidth());
+    layout()->removeWidget(content);
+    auto area = new QScrollArea;
+    area->setObjectName("tall");
+    area->setFrameShape(QFrame::NoFrame);
+    area->setWidgetResizable(true);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    content->setObjectName("body");
+    area->setWidget(content);
+    static_cast<QBoxLayout *>(layout())->addWidget(area, 1);
+    resize(qMin(wide + 16, room.width()), room.height());
+  } else
+    resize(size().boundedTo(room));
+  QDialog::showEvent(e);
 }
 QDialogButtonBox *Modal::buttons(const QString &ok) {
   auto b = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);

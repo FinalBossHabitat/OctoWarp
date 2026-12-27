@@ -207,7 +207,8 @@ private:
   int position = 0;
   bool modified = false;
   int tab = 0;
-  int stageWidth = 480; // set by dragging the divider
+  double stageShare = .4; // of the width of the window, set by dragging the divider
+  void setStageWidth(int w);
   void preferencesDialog();
   void applyPreferences();
   QString stageSizeText() const;

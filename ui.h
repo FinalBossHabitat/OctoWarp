@@ -11,6 +11,7 @@ struct Theme {
 const Theme &theme();
 void setTheme(bool dark, QColor accent);
 QString styleSheet();
+double fittingScale(QSize screen); // makes the window look alike on every screen
 QString programPath(); // the file that starts OctoWarp
 // How far a turn of the wheel or a move on a touchpad scrolls, in pixels.
 QPointF wheelPixels(const QWheelEvent *e);
@@ -126,6 +127,9 @@ public:
   Modal(QWidget *parent, const QString &title, QSize size = {500, 0});
   QVBoxLayout *body;
   QDialogButtonBox *buttons(const QString &ok = "OK");
+
+protected:
+  void showEvent(QShowEvent *e) override;
 };
 QString askText(QWidget *parent, const QString &title, const QString &label,
                 const QString &value = {}, bool *ok = nullptr);

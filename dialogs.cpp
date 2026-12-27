@@ -1679,8 +1679,8 @@ void Editor::advancedDialog() {
   auto real = new QPushButton(T("Show at real size"));
   real->setAutoDefault(false);
   connect(real, &QPushButton::clicked, &m, [this, shown] {
-    settings.setValue("stageWidth", stageWidth = vm.opt.width);
-    layoutStage();
+    setStageWidth(vm.opt.width);
+    settings.setValue("stageShare", stageShare);
     shown->setText(stageSizeText());
   });
   m.body->addWidget(real, 0, Qt::AlignLeft);
@@ -1752,7 +1752,8 @@ void Editor::preferencesDialog() {
   };
   section(T("Size of the interface"));
   auto size = new QComboBox;
-  int now = settings.value("interfaceSize", 120).toInt();
+  int now = settings.value("interfaceSize", 0).toInt(); // 0 follows the screen
+  size->addItem(T("Fits the screen"), 0);
   for (int n : {90, 100, 110, 120, 130, 140, 150, 175, 200})
     size->addItem(QString("%1%").arg(n), n);
   size->setCurrentIndex(qMax(0, size->findData(now)));
@@ -1902,6 +1903,7 @@ static const Korean texts{
     {"Size, scrolling and graphics...", "화면 크기·스크롤·그래픽..."},
     {"Size, scrolling and graphics", "화면 크기·스크롤·그래픽"},
     {"Size of the interface", "화면 요소 크기"},
+    {"Fits the screen", "화면에 맞춤 (자동)"},
     {"Blocks, buttons and text all grow. Takes effect when OctoWarp starts again.", "블록, 버튼, 글자가 함께 커집니다. OctoWarp를 다시 시작하면 적용됩니다."},
     {"Scrolling speed", "스크롤 속도"},
     {"Graphics", "그래픽"},

@@ -32,12 +32,12 @@ Every push builds a Windows version on GitHub. Download `OctoWarp-Windows` from 
 - **Core blocks beyond Scratch:** temporary variables (Variables), stretch (Looks), extra maths (Operators) and Clones+ (Control). They save under the names the TurboWarp extensions use, with the addresses TurboWarp loads them from.
 - **Tables:** rows and columns of values with their own blocks, stage monitors, a grid editor, loops over rows and columns, column maths, and CSV and JSON import and export.
 - **Running:** the core Scratch blocks plus Pen, Music, Text to Speech, Makey Makey and the TurboWarp blocks. Clones, monitors, turbo mode, pause, custom frame rate, interpolation, custom stage size and removable limits.
-- **Costumes:** draw or upload. Vector and bitmap editing, HD upload that keeps every pixel, a pen, polygons and stars, point-by-point reshaping, gradients, smoothing, combining shapes, text styles, snapping and onion skinning. The buttons beside the canvas optimize, resize and recolor costumes, change fonts, set line widths and blend modes, and turn lines and text into shapes.
+- **Costumes:** draw or upload. Vector and bitmap editing, HD upload that keeps every pixel, a brush that draws shapes, an outline pen that joins lines, polygons, stars, ready-made shapes and arrows, point-by-point reshaping, gradients, smoothing, combining shapes, text styles, snapping, onion skinning and a canvas of any color. The buttons beside the canvas optimize, resize and recolor costumes, change fonts, set line widths and blend modes, and turn lines and text into shapes.
 - **Colors and fonts:** pick colors as HSB, RGB, OKHSL or hex, with opacity. Uploaded fonts are saved in the project and shared by all costumes.
 - **Sounds:** upload, trim and change the volume. Opens WAV, MP3, OGG and FLAC. New and edited sounds are saved as MP3.
 - **Layers:** a tree of the groups and shapes of a vector costume. Select, rename, hide, and drag to reorder or regroup.
 - **Stage:** drawn by the graphics card, with a fallback to the processor. Drag the divider next to it to change its size; double-click it for the real size.
-- **Settings > Size, scrolling and graphics:** size of the interface (120% at first), scrolling speed, graphics card, smooth edges, sharp pen lines, soft bitmaps and smoother movement.
+- **Settings > Size, scrolling and graphics:** size of the interface (fits the screen at first), scrolling speed, graphics card, smooth edges, sharp pen lines, soft bitmaps and smoother movement.
 - **Addons:** on or off in the Addons window. The defaults come from `addons.json`, a TurboWarp addon settings file, and other settings files can be imported.
 - **Languages:** English and Korean.
 - **Projects:** sprite import and export, undo for edits, restore points, light and dark themes.

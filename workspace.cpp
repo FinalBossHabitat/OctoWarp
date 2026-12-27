@@ -516,12 +516,14 @@ void Workspace::scrollToCategory(const QString &id) {
       return;
     }
 }
+double Workspace::categoryStep(qsizetype count) const {
+  return qBound(38., double(height() - 54) / double(qMax<qsizetype>(1, count)), 48.);
+}
 const Category *Workspace::categoryAt(QPointF pos) const {
   if (pos.x() >= columnW || pos.y() >= height() - 54)
     return nullptr;
   auto list = visibleCategories();
-  double step = qMin(48., double(height() - 54) / double(list.size()));
-  return list.value(int(pos.y() / step));
+  return list.value(int((pos.y() + columnScroll) / categoryStep(list.size())));
 }
 Workspace::FlyItem *Workspace::flyAt(QPointF pos) {
   if (pos.x() < columnW || pos.x() >= paletteWidth())
@@ -745,18 +747,27 @@ void Workspace::drawPalette(QPainter &p) {
   p.restore();
   p.fillRect(0, 0, columnW, h, t.toolbox);
   auto list = visibleCategories();
-  double step = qMin(48., double(h - 54) / double(qMax<qsizetype>(1, list.size())));
+  double step = categoryStep(list.size()), most = qMax(0., list.size() * step - (h - 54));
+  if (columnFor != category) { // keep the current one in sight
+    columnFor = category;
+    for (int i = 0; i < list.size(); ++i)
+      if (list[i]->id == category)
+        columnScroll = qBound((i + 1) * step - (h - 54), columnScroll, i * step);
+  }
+  columnScroll = qBound(0., columnScroll, most);
   for (int i = 0; i < list.size(); ++i) {
-    QRectF r(0, i * step, columnW - 1, step);
+    QRectF r(0, i * step - columnScroll, columnW - 1, step);
+    if (r.bottom() < 0 || r.top() > h - 54)
+      continue;
     auto c = list[i];
     if (c->id == category)
       p.fillRect(r, t.toolboxSelected);
     p.setPen(QPen(c->tertiary, 1));
     p.setBrush(c->primary);
-    p.drawEllipse(QPointF(r.center().x(), r.top() + step * .32), 9.5, 9.5);
+    p.drawEllipse(QPointF(r.center().x(), r.top() + step * .5 - 7.5), 9.5, 9.5);
     p.setPen(t.toolboxText);
     p.setFont(blockFont(10.4, 400));
-    p.drawText(QRectF(0, r.top() + step * .56, columnW, 16), Qt::AlignCenter,
+    p.drawText(QRectF(0, r.top() + step * .5 + 3, columnW, 16), Qt::AlignCenter,
                QFontMetrics(p.font()).elidedText(T(c->name), Qt::ElideRight, columnW - 2));
   }
   p.fillRect(QRect(0, h - 54, columnW, 54), t.accent);
@@ -1176,6 +1187,12 @@ void Workspace::wheelEvent(QWheelEvent *e) {
     zoom = qBound(.2, zoom * std::exp(d.y() / wheelSpeed() * .001), 4.);
     scroll = w - (pos - canvasRect().topLeft()) / zoom;
     clampScroll();
+    update();
+    return;
+  }
+  if (auto list = visibleCategories(); pos.x() < columnW && list.size() * categoryStep(list.size()) > height() - 54 + 1) {
+    columnScroll -= d.y();
+    columnScroll = qBound(0., columnScroll, list.size() * categoryStep(list.size()) - (height() - 54));
     update();
     return;
   }

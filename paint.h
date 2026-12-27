@@ -44,6 +44,7 @@ private:
   friend class LayerTree;
   void showSide(bool layers);
   void onionMenu(QPoint at);
+  QMenu *canvasMenu(QWidget *owner);
   void setTool(const QString &tool);
   void refresh();
   void restyle();
@@ -83,8 +84,9 @@ private:
   QColor fill2 = QColor("#ffffff"), stroke2 = QColor("#ffffff");
   QComboBox *fillKind = nullptr, *strokeKind = nullptr, *family = nullptr; // kinds: solid, across, down, radial
   QPushButton *fill2Button = nullptr, *stroke2Button = nullptr;
-  QSpinBox *smooth = nullptr, *corner = nullptr, *sides = nullptr, *spoke = nullptr;
-  QToolButton *bold = nullptr, *italic = nullptr;
+  QSpinBox *smooth = nullptr, *corner = nullptr, *sides = nullptr, *spoke = nullptr, *brushSize = nullptr, *eraserSize = nullptr, *arrowSize = nullptr;
+  QToolButton *bold = nullptr, *italic = nullptr, *shapeButton = nullptr;
+  QString shapeName = "heart";
   QVector<QToolButton *> aligns, joins, caps;
   int align = 0;
   Qt::PenJoinStyle join = Qt::RoundJoin;
@@ -156,8 +158,10 @@ private:
   QPen strokePen(const QRectF &box = {}) const;
   QPen linePen(const QRectF &box = {}) const; // for things that are only a line
   QVector<QPointF> stroke() const; // the drawn trail, smoothed
-  QPainterPath penPath(bool closed, bool hover) const;
-  void finishPen(bool closed);
+  QPair<int, bool> lineEnd(QPointF at) const;
+  QPointF endPoint(QPair<int, bool> end) const;
+  bool trailCloses(QPointF at) const;
+  void addLine(QPointF at); // drawn with the outline pen
   bool addPoint(QPointF at);
   bool pressPoint(QPointF pos); // on a point or one of its handles
   void movePoints(QPointF by, bool alone);
@@ -180,7 +184,7 @@ private:
   double zoom = 1;
   QPointF pan;
   int mode = 0; // drag state
-  enum { None, Marquee, Move, Scale, Rotate, Draw, Node, Lever, Pan, FloatMove, PenDrag };
+  enum { None, Marquee, Move, Scale, Rotate, Draw, Node, Lever, Pan, FloatMove };
   int handle = -1, hover = -1;
   QSet<QPair<int, int>> nodes;     // chosen points: item and number of the point
   QPair<int, int> held{-1, -1};    // the point being dragged, or whose handle is
@@ -189,7 +193,7 @@ private:
   VecDoc before;
   QRectF startBox;
   QVector<QPointF> trail;
-  QVector<QPair<QPointF, QPointF>> pen; // points and the handles that leave them
+  QPair<int, bool> continued{-1, false}; // the line that the outline pen continues, and whether from its first point
   QImage beforeImage;
   bool shift = false, changed = false, fitting = false, converting = false;
   QImage floating;

@@ -256,14 +256,17 @@ void TileList::keyPressEvent(QKeyEvent *e) {
 
 Editor::Editor(bool quiet) : headless(quiet) {
   setAcceptDrops(true);
-  setMinimumSize(900, 600);
-  resize(1320, 810);
+  auto room = screen()->availableSize();
+  setMinimumSize(QSize(900, 600).boundedTo(room * .95));
+  resize(headless ? QSize(1320, 810) : (room * .88).expandedTo(minimumSize()));
+  if (!headless && !restoreGeometry(settings.value("window").toByteArray()) && room.width() < 1440)
+    setWindowState(Qt::WindowMaximized);
   setKorean(settings.value("language", QLocale::system().language() == QLocale::Korean ? "ko" : "en") == "ko");
   localizeBlocks();
   setBlockTheme(settings.value("blocks", "three").toString());
   setTheme(settings.value("dark", true).toBool(), QColor(settings.value("accent", "#ff4c4c").toString()));
   volume = settings.value("volume", addonOn("vol-slider") ? addonValue("vol-slider", "defVol").toInt(100) : 100).toInt();
-  stageWidth = settings.value("stageWidth", 480).toInt();
+  stageShare = settings.value("stageShare", .4).toDouble();
   vm.opt.username = settings.value("username", "player").toString();
   vm.mixer.setMaster(volume / 100.);
   vm.extensions = &extensions;
@@ -1304,8 +1307,8 @@ void Editor::layoutStage() {
   fullButton->setIcon(icon(fullscreen ? "unfull" : "full"));
   fullButton->setToolTip(fullscreen ? T("Exit full screen mode") : T("Enter full screen mode"));
   // The script area and the sprite list always keep some room.
-  int most = qMin(width() - 500, int((height() - 330) / ratio));
-  int w = qBound(240, stageWidth, qMax(240, most));
+  int most = qMin(width() - 660, int((height() - 330) / ratio));
+  int w = qBound(240, qRound(width() * stageShare), qMax(240, most));
   if (fullscreen) {
     w = int(qMin(width() - 20., (height() - 60) / ratio));
     right->setMinimumWidth(0);
@@ -1323,6 +1326,10 @@ void Editor::setFullscreen(bool on) {
   stage->setEditing(!on);
   if (!headless)
     on ? showFullScreen() : showNormal();
+  layoutStage();
+}
+void Editor::setStageWidth(int w) {
+  stageShare = double(w) / qMax(1, width());
   layoutStage();
 }
 void Editor::resizeEvent(QResizeEvent *e) {
@@ -1602,16 +1609,15 @@ bool Editor::eventFilter(QObject *o, QEvent *e) {
       return true;
     }
     if (e->type() == QEvent::MouseMove && static_cast<QMouseEvent *>(e)->buttons() & Qt::LeftButton) {
-      stageWidth = dragFrom - int(static_cast<QMouseEvent *>(e)->globalPosition().x());
-      layoutStage();
-      stageWidth = stage->width(); // do not run past the limits
-      settings.setValue("stageWidth", stageWidth);
+      setStageWidth(dragFrom - int(static_cast<QMouseEvent *>(e)->globalPosition().x()));
+      setStageWidth(stage->width()); // do not run past the limits
+      settings.setValue("stageShare", stageShare);
       QToolTip::showText(static_cast<QMouseEvent *>(e)->globalPosition().toPoint() + QPoint(12, 0), stageSizeText(), divider);
       return true;
     }
     if (e->type() == QEvent::MouseButtonDblClick) {
-      settings.setValue("stageWidth", stageWidth = vm.opt.width);
-      layoutStage();
+      setStageWidth(vm.opt.width);
+      settings.setValue("stageShare", stageShare);
       QToolTip::showText(static_cast<QMouseEvent *>(e)->globalPosition().toPoint() + QPoint(12, 0), stageSizeText(), divider);
       return true;
     }
@@ -1639,6 +1645,8 @@ bool Editor::eventFilter(QObject *o, QEvent *e) {
 void Editor::closeEvent(QCloseEvent *e) {
   if (!discard())
     e->ignore();
+  else if (!headless && !fullscreen)
+    settings.setValue("window", saveGeometry());
 }
 void Editor::dragEnterEvent(QDragEnterEvent *e) {
   if (e->mimeData()->hasUrls() && addonOn("drag-drop"))
