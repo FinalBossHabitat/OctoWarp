@@ -1,40 +1,52 @@
 # OctoWarp
 
-A native C++17 desktop editor for a subset of Scratch 3 projects. Open the included Lagoon example with New, or pass an SB3 file on the command line.
+A native C++20 and Qt 6 desktop editor for Scratch 3 projects, laid out like TurboWarp. It does not embed a browser.
 
 ![OctoWarp showing Lagoon](preview.png)
 
 ## Build and run
 
-Install CMake 3.20+, pkg-config, Qt 6.5+ development packages for Widgets, Concurrent and SVG, and libzip development files. Python 3 is used for tests and benchmarking.
+Install CMake 3.20+, pkg-config, Qt 6.5+ development packages for Widgets, Concurrent, SVG and QML, and the development files of libzip, SDL3 and libsndfile. Python 3 is used for tests and benchmarking. Text to Speech uses `espeak-ng` when it is installed.
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build
 cmake --build build --parallel
 ./build/octowarp
-./build/octowarp example.sb3
+./build/octowarp Lagoon.sb3
 ```
 
-## Editing
+## What it does
 
-- Pick a target on the right. Drag any block to move its whole stack. Drag the dotted background to pan.
-- Select a stack block and click a palette button to insert after it. Click the background first to start another stack. A flag event always begins a new stack.
-- Double-click a block to edit literal inputs. Use Delete for simple blocks and Undo or Redo for changes.
-- Preview starts with the selected block or the first green flag script of the selected target. Stop restores the project state.
-- Save As writes a complete archive. Keep the original file accessible and unchanged until saving finishes. Use a separate output filename for valuable projects.
+- **Code:** drag, snap, nest, copy, comment and run blocks. Variables, lists, tables, messages and custom blocks, including `return`. Find bar and backpack. A Variables tab shows every value.
+- **Core blocks beyond Scratch:** temporary variables (Variables), stretch (Looks), extra maths (Operators) and Clones+ (Control). They save under the names the TurboWarp extensions use, with the addresses TurboWarp loads them from.
+- **Tables:** rows and columns of values with their own blocks, stage monitors, a grid editor, and CSV and JSON import and export.
+- **Running:** the core Scratch blocks plus Pen, Music, Text to Speech, Makey Makey and the TurboWarp blocks. Clones, monitors, turbo mode, pause, custom frame rate, interpolation, custom stage size and removable limits.
+- **Costumes:** draw or upload. Vector and bitmap editing, snapping, onion skinning and brush shapes. The Vector tools menu optimizes, resizes and recolors costumes, changes fonts, and turns lines and text into shapes.
+- **Sounds:** record or upload, trim and add effects. Opens WAV, MP3, OGG and FLAC. New and edited sounds are saved as MP3.
+- **Stage:** drag the divider next to it to change its size.
+- **Addons:** on or off in the Addons window. The defaults come from `addons.json`, a TurboWarp addon settings file, and other settings files can be imported.
+- **Languages:** English and Korean.
+- **Projects:** sprite import and export, undo for edits, restore points, light and dark themes.
+- **Built-in extensions:** native versions of Animated Text, Clipping & Blending, Tint, Sprite VFX, JSON, Local Storage, Files, Text Loader and Asset Manager.
+- **Custom extensions:** other JavaScript files run in an engine without file or network access.
 
-## Compatibility
+## Limits
 
-Preview supports the 13 palette blocks with literal inputs. Other opcodes appear as simplified rows with nested blocks indented. Hover for block data. Execution pauses on unsupported instructions. There is no full VM, concurrent script scheduler, extension execution, sound playback, asset editor or sprite creation yet. Some primitives and comments are preserved only in the file. A successful save does not guarantee a project will behave identically in other editors.
-
-Opening reads the ZIP directory and project.json on a worker. Only the selected target gets a block scene. Another worker renders current costumes, sharing images by asset filename. Large selected scripts can still delay the UI. Individual reads are limited to 128 MiB, SVG raster dimensions to 4096 per axis, and image loading stops after about 256 MiB of decoded images. Missing or unsupported images may appear blank. Saving uses temporary disk space for archive copies and reserializes JSON.
+- Tables exist only in OctoWarp. TurboWarp and Scratch cannot open a project that uses table blocks. A table holds up to 200,000 cells.
+- Scratch 2 files (`.sb2`) are not opened.
+- Video sensing, Translate and the hardware extensions other than Makey Makey are missing. Their blocks are kept in the file.
+- Other extensions that need unsandboxed access do not work.
+- Nothing is downloaded, so projects that load art or sound from the web run without it.
+- There is no sprite, costume, backdrop or sound library.
+- Cloud variables stay on this computer.
+- There is no packager.
 
 ## Verification
 
 ```sh
 ctest --test-dir build --output-on-failure
 python3 benchmark.py build/octowarp
-QT_QPA_PLATFORM=offscreen build/octowarp --bench example.sb3
+QT_QPA_PLATFORM=offscreen build/octowarp --run project.sb3 300
 ```
 
-The benchmark generates 101 targets, 500 blocks and 64 MiB of unused stored data. Five runs measure opening and parsing the manifest, additional offscreen window creation through one event pass, and a comparison loader that also reads every other ZIP entry. UI time excludes application startup and does not wait for image decoding. These warm-cache synthetic results isolate the benefit of skipping assets. Real files with large scripts or fewer assets may behave differently.
+`--run` presses the green flag, runs up to the given number of frames and prints every variable, list and table. The benchmark opens a generated project with 101 targets and 64 MiB of unused data, and compares that with reading every file in the archive.

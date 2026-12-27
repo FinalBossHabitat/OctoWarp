@@ -1,0 +1,77 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - run: >-
+          dnf -y install git gcc-c++ cmake ninja-build pkgconf-pkg-config python3 google-noto-sans-fonts
+          qt6-qtbase-devel qt6-qtsvg-devel qt6-qtdeclarative-devel libzip-devel SDL3-devel libsndfile-devel
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -G Ninja
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+        env:
+          SDL_AUDIODRIVER: dummy
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: zip
+          pacboy: >-
+            gcc:p cmake:p ninja:p pkgconf:p python:p ntldd:p
+            qt6-base:p qt6-svg:p qt6-declarative:p qt6-tools:p qt6-translations:p
+            libzip:p sdl3:p libsndfile:p
+      - run: cmake -S . -B build -G Ninja
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+        env:
+          SDL_AUDIODRIVER: dummy
+      - name: Collect the program and its libraries
+        run: ./package-windows.sh build OctoWarp
+      # Outside of MSYS2, so that a missing library is noticed.
+      - name: Test the collected program
+        shell: pwsh
+        env:
+          SDL_AUDIODRIVER: dummy
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;$(Split-Path (Get-Command python).Source)"
+          python test.py OctoWarp/octowarp.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OctoWarp-Windows
+          path: OctoWarp
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: OctoWarp-Windows
+          path: OctoWarp
+      - run: zip -r OctoWarp-Windows.zip OctoWarp
+      - run: gh release create "$GITHUB_REF_NAME" OctoWarp-Windows.zip --repo "$GITHUB_REPOSITORY" --title "OctoWarp $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
