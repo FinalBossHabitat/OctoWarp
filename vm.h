@@ -23,6 +23,7 @@ struct Costume {
   QPointF center; // relative to the image's top left, in stage units
   double resolution = 1;
   bool vector = false, loaded = false;
+  bool sharp = false; // may take more memory to stay sharp when enlarged
   QImage bitmap;
   std::shared_ptr<SvgArt> svg;
   QRectF box;
@@ -277,6 +278,7 @@ struct Thread {
   std::vector<Value> stack;
   bool done = false, waiting = false, clicked = false, report = false;
   std::function<bool(Ctx &, Value &)> poll; // true when the wait is over
+  bool drawOnly = false;   // runs only in steps that end in a picture
   bool pollResult = false; // the wait also produces a reporter's value
   Value result;
   QHash<QString, Value> temps; // thread variables
@@ -325,6 +327,9 @@ public:
   void greenFlag();
   void stopAll();
   void step(); // one frame
+  // Projects can ask for a picture in every second or third step only.
+  int perDraw = 1, untilDraw = 0;
+  bool drawing() const { return !untilDraw; }
   bool busy() const;
   void setPaused(bool on);
   bool isPaused() const { return paused; }

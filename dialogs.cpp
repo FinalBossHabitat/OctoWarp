@@ -119,10 +119,7 @@ void eachBlock(Obj &t, const std::function<bool(Obj &)> &fn) {
 void Editor::handleRequest(const QString &action, const QString &arg) {
   if (action == "new-variable" || action == "new-list" || action == "new-table")
     newData(action == "new-list" ? ListData : action == "new-table" ? TableData : VariableData);
-  else if (action == "optimize") {
-    setTab(1);
-    costumeTool("optimize");
-  } else if (action == "new-block")
+  else if (action == "new-block")
     blockDialog({});
   else if (action == "edit-block")
     blockDialog(arg);
@@ -1392,7 +1389,7 @@ void Editor::loadExtensionFile() {
 // The addresses that blocks of the project name.
 static QMap<QString, QStringList> sitesIn(const Project &project) {
   static const QRegularExpression link("https?://[^\\s\"'<>\\\\\\])},]+", QRegularExpression::CaseInsensitiveOption);
-  static const QSet<QString> loaders{"textloader", "fetch", "https", "http", "skins", "looksplus", "assets", "AssetsManager", "assetsmanager", "TextLoader"};
+  static const QSet<QString> loaders{"rng", "textloader", "fetch", "https", "http", "skins", "looksplus", "assets", "AssetsManager", "assetsmanager", "TextLoader"};
   QMap<QString, QStringList> out;
   bool loads = false;
   std::function<void(const QJsonValue &)> scan = [&](const QJsonValue &v) {
@@ -1521,7 +1518,7 @@ void Editor::loadProjectExtensions() {
       }
       extensions.load(source);
     } catch (QString error) {
-      warn(T("Could not load %1").arg(c.id), error);
+      warn(T("Could not load %1").arg(c.id), T("The project opens without it. Its blocks are kept, but they do nothing.") + "\n\n" + error);
     }
   }
 }
@@ -1610,7 +1607,7 @@ void Editor::askAboutWeb(const QString &site) {
       row->addWidget(yes);
       m.body->addLayout(row);
       bool allowed = m.exec() == QDialog::Accepted;
-      webQuestions.removeFirst();
+      webQuestions.removeOne(site);
       if (!site.isEmpty())
         vm.web.answer(site, allowed);
       else {

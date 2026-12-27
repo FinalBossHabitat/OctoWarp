@@ -1,5 +1,11 @@
 #include "editor.h"
 #include <cmath>
+#ifndef Q_OS_WIN
+#include <poll.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 // Prints the variables and lists of a project after running it for a while.
 static int run(const QString &file, int frames) {
@@ -100,9 +106,32 @@ static QSize screenSize(int argc, char **argv) {
   Q_UNUSED(argv)
   return {GetSystemMetrics(0), GetSystemMetrics(1)};
 #else
-  std::vector<char *> copy(argv, argv + argc + 1);
-  QGuiApplication probe(argc, copy.data());
-  return probe.primaryScreen() ? probe.primaryScreen()->size() : QSize();
+  // Another process looks. An application object in this one would close the
+  // line to the desktop when it goes, and file dialogs would wait forever.
+  int ends[2], size[2] = {0, 0};
+  if (pipe(ends))
+    return {};
+  auto child = fork();
+  if (!child) {
+    qputenv("QT_QPA_PLATFORMTHEME", "generic");
+    std::vector<char *> copy(argv, argv + argc + 1);
+    QGuiApplication probe(argc, copy.data());
+    if (auto s = probe.primaryScreen()) {
+      size[0] = s->size().width();
+      size[1] = s->size().height();
+    }
+    _exit(write(ends[1], size, sizeof size) != sizeof size);
+  }
+  close(ends[1]);
+  pollfd answer{ends[0], POLLIN, 0};
+  bool ok = child > 0 && poll(&answer, 1, 4000) > 0 && read(ends[0], size, sizeof size) == sizeof size;
+  close(ends[0]);
+  if (child > 0) {
+    if (!ok)
+      kill(child, SIGKILL);
+    waitpid(child, nullptr, 0);
+  }
+  return ok ? QSize(size[0], size[1]) : QSize();
 #endif
 }
 int main(int argc, char **argv) {

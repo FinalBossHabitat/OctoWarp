@@ -490,7 +490,6 @@ void setup() {
   add("data", "Variables", "#ff8c1a", dataLines);
   add("list", "Lists", "#ff661a", listLines);
   add("table", "Tables", "#0fa3a3", tableLines);
-  add("vectortools", "Vector Optimizer", "#5b6ee1", "");
   add("procedures", "My Blocks", "#ff6680", moreLines);
   add("pen", "Pen", "#0fbd8c", penLines, true);
   add("music", "Music", "#0fbd8c", musicLines, true);

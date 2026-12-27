@@ -48,7 +48,8 @@ private:
   void setTool(const QString &tool);
   void refresh();
   void restyle();
-  void pickColor(int which); // fill, outline, second colour of fill and outline
+  void pickColor(int which); // fill, outline, 4 the page
+  bool gradients(bool outline) const;
   QBrush brush(bool outline, const QRectF &box) const;
   void buildOptions(QVBoxLayout *to);
   void buildVectorTools(QBoxLayout *to);
@@ -82,11 +83,10 @@ private:
   LayerTree *layers = nullptr;
   QString lastFamily = "Sans Serif";
   QColor fill2 = QColor("#ffffff"), stroke2 = QColor("#ffffff");
-  QComboBox *fillKind = nullptr, *strokeKind = nullptr, *family = nullptr; // kinds: solid, across, down, radial
-  QPushButton *fill2Button = nullptr, *stroke2Button = nullptr;
-  QSpinBox *smooth = nullptr, *corner = nullptr, *sides = nullptr, *spoke = nullptr, *brushSize = nullptr, *eraserSize = nullptr, *arrowSize = nullptr;
-  QToolButton *bold = nullptr, *italic = nullptr, *shapeButton = nullptr;
-  QString shapeName = "heart";
+  int fillKind = 0, strokeKind = 0; // solid, across, down, radial
+  QComboBox *family = nullptr;
+  QSpinBox *smooth = nullptr, *corner = nullptr, *sides = nullptr, *spoke = nullptr, *brushSize = nullptr, *eraserSize = nullptr;
+  QToolButton *bold = nullptr, *italic = nullptr;
   QVector<QToolButton *> aligns, joins, caps;
   int align = 0;
   Qt::PenJoinStyle join = Qt::RoundJoin;

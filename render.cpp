@@ -56,8 +56,9 @@ const QImage &Costume::raster(double scale, double &actual) {
   if (!svg || size.isEmpty())
     return none;
   int level = qBound(0, int(std::ceil(std::log2(qMax(scale, 1e-3)) - .01)), 5);
-  while (level > 0 &&
-         qMax(size.width(), size.height()) * (1 << level) > 3000)
+  double most = sharp ? qMin(std::sqrt(16.8e6 / (size.width() * size.height())), 8192 / qMax(size.width(), size.height()))
+                      : 3000 / qMax(size.width(), size.height());
+  while (level > 0 && (1 << level) > most)
     --level;
   actual = 1 << level;
   auto &img = levels[level];

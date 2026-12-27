@@ -700,8 +700,28 @@ QWidget *Editor::buildMenuBar() {
   l->addStretch();
   button("upload", T("Save to your computer"), nullptr, [this] { save(false); });
   button("help", "", nullptr, [this] {
-    QMessageBox::information(this, "OctoWarp",
-                             T("Drag blocks from the left into the script area and press the green flag to run them.\n\nCtrl+Z / Ctrl+Y   undo and redo\nCtrl+F   find in this sprite\nCtrl+S   save\nCtrl+wheel   zoom\nShift+green flag   turbo mode"));
+    Modal m(this, T("Help"), {440, 0});
+    auto intro = new QLabel(T("Drag blocks from the left into the script area and press the green flag to run them."));
+    intro->setWordWrap(true);
+    m.body->addWidget(intro);
+    auto grid = new QGridLayout;
+    grid->setHorizontalSpacing(24);
+    int n = 0;
+    for (auto [keys, what] : {std::pair{"Ctrl+Z / Ctrl+Y", "Undo and redo"}, {"Ctrl+F", "Find in this sprite"}, {"Ctrl+S", "Save"}, {"Ctrl+O", "Load from your computer"}, {"Ctrl+Wheel", "Zoom"}, {"Shift+Green flag", "Turbo Mode"}}) {
+      auto k = new QLabel(T(keys));
+      k->setObjectName("head");
+      grid->addWidget(k, n, 0);
+      grid->addWidget(new QLabel(T(what)), n++, 1);
+    }
+    grid->setColumnStretch(1, 1);
+    m.body->addLayout(grid);
+    auto ok = new QPushButton(T("OK"));
+    ok->setObjectName("primary");
+    connect(ok, &QPushButton::clicked, &m, &QDialog::accept);
+    m.body->addSpacing(8);
+    m.body->addWidget(ok, 0, Qt::AlignRight);
+    ok->setFocus();
+    m.exec();
   });
   return bar;
 }
@@ -1015,15 +1035,26 @@ QWidget *Editor::buildRight() {
   controls = new QWidget;
   controls->setFixedHeight(45);
   auto top = new QHBoxLayout(controls);
-  top->setContentsMargins(8, 0, 0, 0);
+  top->setContentsMargins(0, 0, 0, 0);
   top->setSpacing(2);
-  auto add = [&](const QString &ic, const QString &tip, std::function<void()> fn, QColor c = {}) {
-    auto b = flatButton(ic, tip, 32, c);
+  // Two halves of the same width keep the pause button in the middle.
+  auto half = [&] {
+    auto g = new QWidget;
+    g->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto r = new QHBoxLayout(g);
+    r->setContentsMargins(0, 0, 0, 0);
+    r->setSpacing(2);
+    return r;
+  };
+  auto first = half(), last = half();
+  auto add = [&](QHBoxLayout *to, const QString &ic, const QString &tip, std::function<void()> fn) {
+    auto b = flatButton(ic, tip, 32);
     connect(b, &QPushButton::clicked, this, fn);
-    top->addWidget(b);
+    to->addWidget(b);
     return b;
   };
-  flag = add("flag", T("Go"), [this] {
+  top->addWidget(first->parentWidget(), 1);
+  flag = add(first, "flag", T("Go"), [this] {
     if (QApplication::keyboardModifiers() & Qt::ShiftModifier)
       vm.opt.turbo = !vm.opt.turbo;
     else if (QApplication::keyboardModifiers() & Qt::ControlModifier && addonOn("mute-project"))
@@ -1034,17 +1065,18 @@ QWidget *Editor::buildRight() {
     }
     refreshButtons();
   });
-  pause = add("pause", T("Pause"), [this] {
+  pause = add(top, "pause", T("Pause"), [this] {
     vm.setPaused(!vm.isPaused());
     refreshButtons();
   });
   pause->setVisible(addonOn("pause"));
-  stopButton = add("stop", T("Stop"), [this] {
+  top->addWidget(last->parentWidget(), 1);
+  stopButton = add(first, "stop", T("Stop"), [this] {
     vm.setPaused(false);
     vm.stopAll();
     refreshButtons();
   });
-  muteButton = add("sound", T("Mute"), [this] { volumeSlider->setValue(volumeSlider->value() ? 0 : qMax(10, settings.value("volume", 100).toInt())); });
+  muteButton = add(last, "sound", T("Mute"), [this] { volumeSlider->setValue(volumeSlider->value() ? 0 : qMax(10, settings.value("volume", 100).toInt())); });
   volumeSlider = new QSlider(Qt::Horizontal);
   volumeSlider->setRange(0, 100);
   volumeSlider->setFixedWidth(80);
@@ -1058,19 +1090,19 @@ QWidget *Editor::buildRight() {
       settings.setValue("volume", v);
     refreshButtons();
   });
-  top->addWidget(volumeSlider);
+  last->addWidget(volumeSlider);
   muteButton->setVisible(addonOn("mute-project") || addonOn("vol-slider"));
   cloneLabel = new QLabel;
   cloneLabel->setStyleSheet("padding-left:6px;");
   cloneLabel->hide();
-  top->addWidget(cloneLabel);
+  first->addWidget(cloneLabel);
   turboLabel = new QLabel(T("Turbo Mode"));
   turboLabel->setStyleSheet("color:#ffab19;font-weight:bold;padding-left:6px;");
-  top->addWidget(turboLabel);
-  top->addStretch();
-  top->addSpacing(8);
-  fullButton = add("full", T("Enter full screen mode"), [this] { setFullscreen(!fullscreen); });
-  l->addWidget(controls);
+  first->addWidget(turboLabel);
+  first->addStretch();
+  last->addStretch();
+  fullButton = add(last, "full", T("Enter full screen mode"), [this] { setFullscreen(!fullscreen); });
+  l->addWidget(controls, 0, Qt::AlignHCenter);
   stage = new StageView(vm);
   stage->setEditing(!fullscreen);
   if (!headless)
@@ -1310,16 +1342,20 @@ void Editor::layoutStage() {
   int most = qMin(width() - 660, int((height() - 330) / ratio));
   int w = qBound(240, qRound(width() * stageShare), qMax(240, most));
   if (fullscreen) {
-    w = int(qMin(width() - 20., (height() - 60) / ratio));
+    w = int(qMin(double(width()), (height() - controls->height()) / ratio));
     right->setMinimumWidth(0);
     right->setMaximumWidth(QWIDGETSIZE_MAX);
   } else
     right->setFixedWidth(w + 9);
   stage->setFixedSize(w, int(w * ratio));
   controls->setFixedWidth(w);
+  controls->layout()->setContentsMargins(fullscreen ? 6 : 0, 0, fullscreen ? 6 : 0, 0);
+  right->layout()->setContentsMargins(fullscreen ? QMargins() : QMargins(0, 0, 9, 8));
   for (auto h : infoLabels)
     h->setVisible(w >= 420);
-  volumeSlider->setVisible(addonOn("vol-slider") && w >= 330);
+  volumeSlider->setVisible(addonOn("vol-slider") && w >= 345);
+  volumeSlider->setFixedWidth(fullscreen ? 140 : 80);
+  right->layout()->activate();
 }
 void Editor::setFullscreen(bool on) {
   fullscreen = on;
@@ -1558,7 +1594,8 @@ void Editor::tick() {
     smooth.stop();
     stage->lerp = 1;
   }
-  stage->refresh();
+  if (vm.drawing() || vm.isPaused())
+    stage->refresh();
   bool now = vm.busy();
   if (was != now) {
     flag->setProperty("running", now);
@@ -1639,6 +1676,8 @@ bool Editor::eventFilter(QObject *o, QEvent *e) {
                                                                     k->key() != Qt::Key_Control))))
       if (auto n = keyName(k); !n.isEmpty() && !(k->isAutoRepeat() && !down))
         vm.key(n, down);
+    if (down && !k->isAutoRepeat() && !k->modifiers() && k->key() >= Qt::Key_F1 && k->key() <= Qt::Key_F12 && !vm.isPaused())
+      vm.startHats("rng_whenKey", "F" + QString::number(k->key() - Qt::Key_F1 + 1));
   }
   return QMainWindow::eventFilter(o, e);
 }

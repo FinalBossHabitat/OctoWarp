@@ -19,6 +19,7 @@ void setWheelSpeed(double times);
 double wheelSpeed();
 QFont blockFont(double px, int weight = QFont::Medium);
 // Icons are drawn from small path descriptions so they follow the theme.
+QPixmap gradientSample(int kind, QColor a, QColor b, QSize size);
 QPixmap colorSample(QColor c, QSize size, bool none = false); // for buttons
 QIcon icon(const QString &name, QColor color = {}, int size = 24);
 void drawIcon(QPainter &p, const QString &name, const QRectF &r, QColor color);
@@ -86,10 +87,13 @@ class ColorPicker : public QFrame {
 public:
   explicit ColorPicker(QWidget *parent = nullptr);
   void open(QColor c, const QPoint &global, bool allowNone = false, bool allowAlpha = false);
+  // Two colors and how they blend: 0 solid, 1 across, 2 down, 3 from the center.
+  void openPair(int kind, QColor a, QColor b, const QPoint &global);
   std::function<QColor(QPoint)> sampler; // global position to colour
 
 signals:
   void picked(QColor c);
+  void pairPicked(int kind, QColor a, QColor b);
 
 protected:
   void paintEvent(QPaintEvent *) override;
@@ -108,13 +112,25 @@ private:
   void changed();
   void show_(); // values into the fields
   int rows() const { return alpha ? 4 : 3; }
-  int below() const { return 46 + rows() * 46; }
+  int head() const { return !pairs ? 0 : kind ? 92 : 48; }
+  int below() const { return head() + 46 + rows() * 46; }
+  QRect sideAt(int i) const { return {i ? 165 : 55, 52, 50, 30}; }
+  void start(QColor c, const QPoint &global, bool allowNone, bool allowAlpha);
+  void arrange();
+  void tell();
+  void setSide(int i);
   QRect recentAt(int i) const { return {14 + i * 25, below() + 48, 20, 20}; }
   std::array<double, 3> value{0, 1, 1};
   double opacity = 1;
   int system = Hsb, active = -1;
   bool none = false, sampling = false, alpha = false, used = false;
   QColor before;
+  bool pairs = false;
+  int kind = 0, side = 0;
+  std::array<QColor, 2> two;
+  std::array<QToolButton *, 4> kinds{};
+  QToolButton *swap = nullptr;
+  QPoint anchor;
   QLineEdit *hex = nullptr;
   std::array<QSpinBox *, 4> fields{};
   std::array<QToolButton *, 3> systems{};

@@ -20,6 +20,7 @@ struct VecItem {
   bool bold = false, italic = false;
   int align = 0; // of text around its position: left, middle, right
   QString blend; // CSS name, empty for normal
+  QPainterPath clip; // the only part that shows, empty for everything
   QByteArray raw; // SVG fragment that is kept as it is
   QRectF rawBox;
   std::shared_ptr<QSvgRenderer> svg;

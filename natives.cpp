@@ -1269,6 +1269,46 @@ void addNativePrimitives(QHash<QString, PrimDef> &t) {
   // ---- drawing order
   t["rngdepth_sort"] = {DO { IGNORE; sortDepth(c); return {}; }, {}};
   t["rngdepth_join"] = {DO { IGNORE; joinDepth(c); return {}; }, {}};
+  // ---- the blocks of RNG Unlimited, which joined the ones above under one name
+  for (auto [name, old] : {std::pair{"tintSprite", "SPtintOnly_tintSprite"}, {"readTextFile", "textloader_readTextFile"}, {"readTextUrl", "textloader_readTextUrl"},
+                           {"prefetch", "textloader_prefetch"}, {"depthSort", "rngdepth_sort"}, {"depthJoin", "rngdepth_join"}}) {
+    auto same = t[old];
+    t["rng_" + QString(name)] = same;
+  }
+  static const auto sharpen = [](Ctx &c, const QString &start, bool all) {
+    for (auto &x : c.t.sprite->costumes)
+      if (x->name.startsWith(start) && (all || !x->name.endsWith('C')))
+        x->sharp = true;
+    c.vm.changed(c.t);
+  };
+  t["rng_mapSharpen"] = {DO { sharpen(c, a[0].str(), false); return {}; }, {"PREFIX"}};
+  t["rng_mapExact"] = {DO { sharpen(c, a[0].str(), true); return {}; }, {"PREFIX"}};
+  t["rng_mapPixels"] = {
+      DO {
+        IGNORE;
+        double n = 0;
+        QSet<const Sprite *> seen;
+        for (auto &o : c.vm.order)
+          if (!seen.contains(o->sprite.get())) {
+            seen << o->sprite.get();
+            for (auto &x : o->sprite->costumes)
+              if (x->sharp)
+                for (auto &img : std::as_const(x->levels))
+                  n += double(img.width()) * img.height();
+          }
+        return std::round(n / 1e5) / 10;
+      },
+      {}};
+  t["rng_setFPS"] = {
+      DO {
+        double fps = a[0].num();
+        c.vm.perDraw = fps > 0 ? int(qBound(1., std::round(60 / fps), 60.)) : 60;
+        c.vm.untilDraw = 0;
+        return {};
+      },
+      {"FPS"}};
+  t["rng_getFPS"] = {DO { IGNORE; return 60. / c.vm.perDraw; }, {}};
+  t["rng_drawOnly"] = {DO { IGNORE; c.th.drawOnly = true; return {}; }, {}};
 }
 
 // ---------------------------------------------------------------- blocks
@@ -1408,7 +1448,28 @@ r AssetsManager_getSoundData [ATTRIBUTE:index|data URI=dataURI|format|header|ass
 !c rngdepth_sort sort all characters by their y position
 !c rngdepth_join put this character just above the others
 )");
+  add("rng", "RNG", "#4a6fa5", R"(
+c rng_tintSprite set tint of {TARGET:m=rng_menu_TARGETS} to {COLOR:c=#ff8080}
+-
+r rng_readTextFile read text file {FILE_PATH:t=folder/file.txt} at {BASE_URL:t=https://}
+r rng_readTextUrl read text from {URL:t=https://}
+c rng_prefetch fetch assets early from {BASE_URL:t=} maps {MAPS:t=[]} music {BGM:t=[]} owned {OWNED:t=[]} character lists {LIST:t=} received list {DONE:t=}
+-
+c rng_mapSharpen keep costumes starting with {PREFIX:t=map} sharp
+c rng_mapExact keep costumes starting with {PREFIX:t=detail} sharp at screen size
+r rng_mapPixels million pixels of sharp costumes
+-
+!c rng_depthSort sort all characters by their y position
+!c rng_depthJoin put this character just above the others
+-
+h rng_whenKey when [KEY:F1|F2|F3|F4|F6|F7|F8|F9|F10] key pressed
+c rng_setFPS draw {FPS:m=rng_menu_fps} times a second at the same game speed
+c rng_drawOnly run this script only when drawing
+r rng_getFPS drawings per second
+)");
   for (auto m : std::initializer_list<MenuSpec>{
+           {"rng_menu_TARGETS", "TARGETS", "$clones", "rng"},
+           {"rng_menu_fps", "fps", "60|30|20", "rng"},
            {"text_menu_twAnimate", "twAnimate", "type|rainbow|zoom|shake", "text"},
            {"text_menu_twAlign", "twAlign", "left|center|right", "text"},
            {"text_menu_twFont", "twFont", fonts, "text"},

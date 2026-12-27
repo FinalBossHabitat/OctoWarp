@@ -231,8 +231,7 @@ void drawIcon(QPainter &p, const QString &name, const QRectF &r, QColor color) {
       {"cut", "<circle S cx='6' cy='18' r='3'/><circle S cx='18' cy='18' r='3'/><path S d='M8 15.500L17 3M16 15.500L7 3'/>"},
       {"outlinepen", "<path F d='M17 1.500l5.500 5.500L13 16.500l-7 1.500 1.500-7z'/><path S stroke-width='2.200' d='M2 21c3-3 5 2 8.500 0s5-1.500 8.500 0'/>"},
       {"polygon", "<path S stroke-width='2.400' d='M12 2.500l9.500 7-3.600 11.500H6.100L2.500 9.500z'/>"},
-      {"shapes", "<path F d='M12 1l5.500 9h-11zM2 13h9v9H2zM18 12.500a5 5 0 110 10 5 5 0 010-10z'/>"},
-      {"arrow", "<path F d='M2 9.500h11V4l9.500 8-9.500 8v-5.500H2z'/>"},
+      {"swap", "<path S d='M4 8h15M14.500 3.500L19 8l-4.500 4.500M20 16H5M9.500 11.500L5 16l4.500 4.500'/>"},
       {"merge", "<path F d='M3 3h12v6h6v12H9v-6H3z'/>"},
       {"mask", "<path S d='M3 3h12v12H3zM9 9h12v12H9z' stroke-width='1.500'/><path F d='M9 9h6v6H9z'/>"},
       {"subtract", "<path F d='M3 3h12v6H9v6H3z'/><path S d='M9 9h12v12H9z' stroke-width='1.500'/>"},
@@ -570,8 +569,58 @@ QPixmap colorSample(QColor c, QSize size, bool none) {
   pm.setDevicePixelRatio(2);
   return pm;
 }
+QPixmap gradientSample(int kind, QColor a, QColor b, QSize size) {
+  if (!kind)
+    return colorSample(a, size, !a.alpha());
+  QPixmap pm(size * 2);
+  pm.fill(Qt::white);
+  QPainter p(&pm);
+  QRectF r(pm.rect());
+  if (a.alpha() < 255 || b.alpha() < 255)
+    checkers(p, r);
+  QGradientStops stops{{0, a}, {1, b}};
+  if (kind == 3) {
+    QRadialGradient g(r.center(), r.width() / 2);
+    g.setStops(stops);
+    g.setInterpolationMode(QGradient::ComponentInterpolation); // as browsers do
+    p.fillRect(r, g);
+  } else {
+    QLinearGradient g(r.topLeft(), kind == 1 ? r.topRight() : r.bottomLeft());
+    g.setStops(stops);
+    g.setInterpolationMode(QGradient::ComponentInterpolation); // as browsers do
+    p.fillRect(r, g);
+  }
+  p.end();
+  pm.setDevicePixelRatio(2);
+  return pm;
+}
 ColorPicker::ColorPicker(QWidget *parent) : QFrame(parent, Qt::Popup) {
   setMouseTracking(true);
+  auto styles = new QButtonGroup(this);
+  const char *tips[] = {"Solid", "Left to right", "Top to bottom", "From the center"};
+  for (int i = 0; i < 4; ++i) {
+    auto b = kinds[size_t(i)] = new QToolButton(this);
+    b->setCheckable(true);
+    b->setGeometry(51 + i * 43, 9, 38, 32);
+    b->setIconSize({24, 20});
+    b->setIcon(gradientSample(i, current.dark ? QColor("#ffffff") : QColor("#575e75"), QColor(current.dark ? "#4a4a4a" : "#e6e8ee"), {24, 20}));
+    b->setToolTip(T(tips[i]));
+    b->setAccessibleName(T(tips[i]));
+    b->setFocusPolicy(Qt::NoFocus);
+    styles->addButton(b);
+    connect(b, &QToolButton::clicked, this, [this, i] {
+      kind = i;
+      if (kind && !two[0].alpha())
+        two[0] = QColor("#9966ff");
+      if (kind && two[1] == two[0])
+        two[1] = two[0] == QColor(Qt::white) ? Qt::black : Qt::white;
+      side = 0;
+      take(two[0]);
+      arrange();
+      update();
+      emit pairPicked(kind, two[0], two[1]);
+    });
+  }
   auto group = new QButtonGroup(this);
   int x = 14;
   for (int i = 0; i < 3; ++i) {
@@ -622,7 +671,7 @@ ColorPicker::ColorPicker(QWidget *parent) : QFrame(parent, Qt::Popup) {
     hex->setText(text);
     used = true;
     update();
-    emit picked(color());
+    tell();
   });
   connect(hex, &QLineEdit::returnPressed, this, &QWidget::hide);
   auto button = [this](const QString &art, const QString &tip) {
@@ -642,11 +691,74 @@ ColorPicker::ColorPicker(QWidget *parent) : QFrame(parent, Qt::Popup) {
   });
   clear = button("nocolor", T("No color"));
   connect(clear, &QToolButton::clicked, this, [this] {
-    emit picked(QColor(0, 0, 0, 0));
-    hide();
+    if (pairs) {
+      two[size_t(side)] = QColor(0, 0, 0, 0);
+      emit pairPicked(kind, two[0], two[1]);
+      update();
+    } else
+      emit picked(QColor(0, 0, 0, 0));
+    if (!pairs || !kind)
+      hide();
+  });
+  swap = button("swap", T("Swap colors"));
+  swap->setGeometry(121, 53, 28, 28);
+  connect(swap, &QToolButton::clicked, this, [this] {
+    std::swap(two[0], two[1]);
+    setSide(side);
+    emit pairPicked(kind, two[0], two[1]);
   });
 }
 void ColorPicker::open(QColor c, const QPoint &global, bool allowNone, bool allowAlpha) {
+  pairs = false;
+  start(c, global, allowNone, allowAlpha);
+}
+void ColorPicker::openPair(int style, QColor a, QColor b, const QPoint &global) {
+  pairs = true;
+  kind = style;
+  side = 0;
+  two = {a, b};
+  start(a, global, true, true);
+}
+void ColorPicker::setSide(int i) {
+  side = i;
+  auto c = two[size_t(i)];
+  if (!c.alpha())
+    c.setAlpha(255);
+  before = c;
+  take(c);
+  update();
+}
+void ColorPicker::tell() {
+  if (!pairs) {
+    emit picked(color());
+    return;
+  }
+  two[size_t(side)] = color();
+  emit pairPicked(kind, two[0], two[1]);
+}
+void ColorPicker::arrange() {
+  int h = head();
+  for (int i = 0; i < 4; ++i) {
+    kinds[size_t(i)]->setVisible(pairs);
+    kinds[size_t(i)]->setChecked(i == kind);
+    fields[size_t(i)]->move(212, h + 44 + i * 46);
+    if (i < 3)
+      systems[size_t(i)]->move(systems[size_t(i)]->x(), h + 12);
+  }
+  swap->setVisible(pairs && kind);
+  hex->setGeometry(56, below() + 12, 86, 24);
+  dropper->setGeometry(150, below() + 11, 28, 28);
+  clear->setGeometry(182, below() + 11, 28, 28);
+  setFixedSize(270, below() + 48 + (recent.isEmpty() ? 4 : 32));
+  QPoint at = anchor;
+  if (auto area = QGuiApplication::screenAt(anchor)) {
+    auto r = area->availableGeometry();
+    at.setX(qBound(r.left(), at.x(), qMax(r.left(), r.right() - width())));
+    at.setY(qBound(r.top(), at.y(), qMax(r.top(), r.bottom() - height())));
+  }
+  move(at);
+}
+void ColorPicker::start(QColor c, const QPoint &global, bool allowNone, bool allowAlpha) {
   QSettings kept("OctoWarp", "OctoWarp");
   system = qBound(0, kept.value("colorSystem", 0).toInt(), 2);
   recent = kept.value("recentColors").toStringList().mid(0, 10);
@@ -662,19 +774,10 @@ void ColorPicker::open(QColor c, const QPoint &global, bool allowNone, bool allo
   clear->setVisible(none);
   dropper->setVisible(bool(sampler));
   dropper->setChecked(false);
-  hex->setGeometry(56, below() + 12, 86, 24);
-  dropper->setGeometry(150, below() + 11, 28, 28);
-  clear->setGeometry(182, below() + 11, 28, 28);
-  setFixedSize(270, below() + 48 + (recent.isEmpty() ? 4 : 32));
   value = {0, 1, 1};
   take(c);
-  QPoint at = global;
-  if (auto area = QGuiApplication::screenAt(global)) {
-    auto r = area->availableGeometry();
-    at.setX(qBound(r.left(), at.x(), qMax(r.left(), r.right() - width())));
-    at.setY(qBound(r.top(), at.y(), qMax(r.top(), r.bottom() - height())));
-  }
-  move(at);
+  anchor = global;
+  arrange();
   show();
 }
 QColor ColorPicker::mixed(const std::array<double, 3> &v) const {
@@ -725,7 +828,7 @@ void ColorPicker::changed() {
   used = true;
   show_();
   update();
-  emit picked(color());
+  tell();
 }
 void ColorPicker::paintEvent(QPaintEvent *) {
   QPainter p(this);
@@ -736,9 +839,28 @@ void ColorPicker::paintEvent(QPaintEvent *) {
   p.drawRect(rect().adjusted(0, 0, -1, -1));
   const QStringList names = QStringList{system == Rgb ? "Red" : system == Okhsl ? "Hue" : "Color", system == Rgb ? "Green" : "Saturation",
                                         system == Rgb ? "Blue" : system == Okhsl ? "Lightness" : "Brightness", "Opacity"};
+  if (pairs)
+    p.drawLine(1, head() - 1, width() - 2, head() - 1);
+  for (int i = 0; pairs && kind && i < 2; ++i) {
+    QRectF r = sideAt(i);
+    p.setPen(Qt::NoPen);
+    if (i == side) {
+      p.setBrush(current.accent);
+      p.drawRoundedRect(r.adjusted(-3, -3, 3, 3), 7, 7);
+    }
+    QPainterPath round;
+    round.addRoundedRect(r, 5, 5);
+    p.save();
+    p.setClipPath(round);
+    p.drawPixmap(r, colorSample(two[size_t(i)], r.size().toSize(), !two[size_t(i)].alpha()), QRectF());
+    p.restore();
+    p.setBrush(Qt::NoBrush);
+    p.setPen(current.border);
+    p.drawPath(round);
+  }
   p.setFont(blockFont(12, QFont::Bold));
   for (int i = 0; i < rows(); ++i) {
-    int y = 46 + i * 46;
+    int y = head() + 46 + i * 46;
     p.setPen(current.text);
     p.drawText(QRect(16, y, 170, 18), Qt::AlignVCenter, T(names[i]));
     QLinearGradient g(23, 0, 247, 0);
@@ -825,8 +947,13 @@ void ColorPicker::mousePressEvent(QMouseEvent *e) {
     return;
   }
   active = -1;
+  for (int i = 0; pairs && kind && i < 2; ++i)
+    if (sideAt(i).contains(pt)) {
+      setSide(i);
+      return;
+    }
   for (int i = 0; i < rows(); ++i)
-    if (QRect(8, 64 + i * 46, 254, 28).contains(pt))
+    if (QRect(8, head() + 64 + i * 46, 254, 28).contains(pt))
       active = i;
   for (int i = 0; i < recent.size(); ++i)
     if (recentAt(i).contains(pt)) {

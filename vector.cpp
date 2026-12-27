@@ -56,6 +56,7 @@ QBrush movedBrush(const QBrush &b, const QTransform &t) {
     auto &l = static_cast<const QLinearGradient &>(*g);
     QLinearGradient n(t.map(l.start()), t.map(l.finalStop()));
     n.setStops(l.stops());
+    n.setInterpolationMode(QGradient::ComponentInterpolation); // as browsers do
     n.setSpread(l.spread());
     return n;
   }
@@ -63,6 +64,7 @@ QBrush movedBrush(const QBrush &b, const QTransform &t) {
     auto &r = static_cast<const QRadialGradient &>(*g);
     QRadialGradient n(t.map(r.center()), r.radius() * std::sqrt(std::fabs(t.determinant())), t.map(r.focalPoint()));
     n.setStops(r.stops());
+    n.setInterpolationMode(QGradient::ComponentInterpolation); // as browsers do
     n.setSpread(r.spread());
     return n;
   }
@@ -107,9 +109,10 @@ QRectF VecItem::bounds() const {
     double w = stroke.widthF() / 2;
     r.adjust(-w, -w, w, w);
   }
-  return r;
+  return clip.isEmpty() ? r : r.intersected(clip.boundingRect());
 }
 void VecItem::transform(const QTransform &t) {
+  clip = t.map(clip);
   // Gradients are kept in the coordinates of the drawing.
   fill = movedBrush(fill, t);
   if (stroke.style() != Qt::NoPen)
@@ -126,6 +129,8 @@ void VecItem::paint(QPainter &p) const {
   if (hidden)
     return;
   p.save();
+  if (!clip.isEmpty())
+    p.setClipPath(clip, Qt::IntersectClip);
   p.setOpacity(p.opacity() * opacity);
   if (!blend.isEmpty())
     p.setCompositionMode(blendMode(blend));
@@ -545,6 +550,7 @@ struct Style {
   QTransform m;
   QString label;
   QVector<int> groups;
+  QPainterPath clip;
 };
 struct Gradient {
   bool radial = false, userSpace = false;
@@ -675,6 +681,7 @@ struct Importer {
           return QBrush(g.stops.last().second);
         QRadialGradient r(QPointF(g.a[0], g.a[1]), g.a[2], QPointF(g.a[3], g.a[4]));
         r.setStops(g.stops);
+        r.setInterpolationMode(QGradient::ComponentInterpolation); // as browsers do
         r.setSpread(g.spread);
         return movedBrush(r, t);
       }
@@ -682,6 +689,7 @@ struct Importer {
         return QBrush(g.stops.last().second);
       QLinearGradient l(QPointF(g.a[0], g.a[1]), QPointF(g.a[2], g.a[3]));
       l.setStops(g.stops);
+      l.setInterpolationMode(QGradient::ComponentInterpolation); // as browsers do
       l.setSpread(g.spread);
       // A slanted line keeps its angle when it is stretched, unlike in SVG.
       return movedBrush(l, t);
@@ -922,6 +930,23 @@ struct Importer {
       }
     }
   }
+  // Leaves out what a clip hides whole, and marks what it hides in part.
+  void cut(qsizetype from, const QPainterPath &clip) {
+    if (clip.isEmpty())
+      return;
+    auto edge = clip.boundingRect();
+    for (auto k = from; k < items.size();) {
+      auto &i = items[k];
+      auto b = i.bounds();
+      if (!b.intersects(edge) && !(b.width() * b.height() == 0 && edge.contains(b.center()))) {
+        items.removeAt(k);
+        continue;
+      }
+      if (!clip.contains(b))
+        i.clip = clip;
+      ++k;
+    }
+  }
   bool run(const QByteArray &data) {
     collectGradients(data);
     QXmlStreamReader x(data);
@@ -945,6 +970,16 @@ struct Importer {
         }
         auto s = stack.last();
         apply(s, a);
+        auto before = items.size();
+        if (a.contains("data-clip")) { // the edges of a drawing inside the drawing
+          auto r = a["data-clip"].split(' ');
+          QPainterPath edge;
+          edge.addRect(r.value(0).toDouble(), r.value(1).toDouble(), r.value(2).toDouble(), r.value(3).toDouble());
+          edge = s.m.map(edge);
+          s.clip = s.clip.isEmpty() ? edge : s.clip.intersected(edge);
+          if (s.clip.isEmpty())
+            s.hidden = true;
+        }
         s.label = a.value("data-name", a.value("id")).left(80);
         auto v = [&](const char *k) { return length(a.value(QLatin1String(k))); };
         if (name == "svg") {
@@ -994,12 +1029,15 @@ struct Importer {
             return false;
         } else
           return false;
+        cut(before, s.clip);
         stack << s;
       } else if (t == QXmlStreamReader::EndElement) {
         stack.removeLast();
         if (depthText && stack.size() == depthText) {
           depthText = 0;
+          auto before = items.size();
           finishText();
+          cut(before, stack.isEmpty() ? QPainterPath() : stack.last().clip);
         }
         if (stack.isEmpty())
           break;
@@ -1117,6 +1155,11 @@ QByteArray VecDoc::write(QPointF &center, int decimals) const {
     }
     if (i.kind == VecItem::Text && i.align)
       opacity += i.align == 1 ? " text-anchor=\"middle\"" : " text-anchor=\"end\"";
+    if (!i.clip.isEmpty()) { // a drawing inside the drawing cuts at its edges
+      auto r = i.clip.boundingRect();
+      auto x = num(r.x()), y = num(r.y()), w = num(r.width()), h = num(r.height());
+      body += "<svg x=\"" + x + "\" y=\"" + y + "\" width=\"" + w + "\" height=\"" + h + "\" viewBox=\"" + x + " " + y + " " + w + " " + h + "\">";
+    }
     if (i.kind == VecItem::Path) {
       body += "<path d=\"" + (decimals < 0 ? pathData(i.path) : shortPathData(i.path, decimals)) + "\"" + paint(i.fill, "fill");
       if (i.path.fillRule() == Qt::OddEvenFill)
@@ -1147,6 +1190,8 @@ QByteArray VecDoc::write(QPointF &center, int decimals) const {
         body += "<g transform=\"" + matrix(i.matrix) + "\"" + spaces + opacity + ">" +
                 raw.mid(m.capturedEnd(), end - m.capturedEnd()) + "</g>";
     }
+    if (!i.clip.isEmpty())
+      body += "</svg>";
   }
   for (int k = 0; k < open.size(); ++k)
     body += "</g>";
@@ -1156,7 +1201,67 @@ QByteArray VecDoc::write(QPointF &center, int decimals) const {
            num(center.x()), num(center.y()), body)
       .toUtf8();
 }
+// The renderer knows masks but no clip paths. A white shape masks the same way.
+static QByteArray clipsToMasks(const QByteArray &svg) {
+  auto text = QString::fromUtf8(svg);
+  static const QRegularExpression whole("<clipPath\\b((?:[^>\"']|\"[^\"]*\"|'[^']*')*?)(?:/>|>(.*?)</clipPath\\s*>)", QRegularExpression::DotMatchesEverythingOption),
+      item("([\\w:-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')"), use("<use\\b((?:[^>\"']|\"[^\"]*\"|'[^']*')*?)(?:/>|>\\s*</use\\s*>)"),
+      paint("\\s(?:fill|stroke|opacity|fill-opacity|stroke-opacity|stroke-width|fill-rule|style)\\s*=\\s*(?:\"[^\"]*\"|'[^']*')");
+  auto read = [](const QString &s) {
+    QHash<QString, QString> a;
+    for (auto k = item.globalMatch(s); k.hasNext();) {
+      auto one = k.next();
+      a[one.captured(1)] = one.captured(2) + one.captured(3);
+    }
+    return a;
+  };
+  QSet<QString> ids;
+  QString out;
+  qsizetype last = 0;
+  for (auto it = whole.globalMatch(text); it.hasNext();) {
+    auto m = it.next();
+    auto a = read(m.captured(1));
+    auto shapes = m.captured(2);
+    for (auto u = use.match(shapes); u.hasMatch(); u = use.match(shapes)) { // shapes from elsewhere
+      auto b = read(u.captured(1));
+      auto id = QRegularExpression::escape(b.value("href", b["xlink:href"]).mid(1));
+      auto from = QRegularExpression("<(?!use\\b)\\w+\\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*?\\sid\\s*=\\s*[\"']" + id + "[\"'](?:[^>\"']|\"[^\"]*\"|'[^']*')*?/>").match(text).captured();
+      auto place = b["transform"] + QString(" translate(%1 %2)").arg(num(length(b["x"])), num(length(b["y"])));
+      shapes = shapes.left(u.capturedStart()) + "<g transform=\"" + place + "\">" + from + "</g>" + shapes.mid(u.capturedEnd());
+    }
+    shapes.replace(paint, "");
+    shapes.replace("clip-rule", "fill-rule");
+    auto body = "<g fill=\"#fff\" stroke=\"none\"" + (a["transform"].isEmpty() ? QString() : " transform=\"" + a["transform"] + "\"") +
+                (a["clip-path"].isEmpty() ? QString() : " clip-path=\"" + a["clip-path"] + "\"") + ">" + shapes + "</g>";
+    QRectF box;
+    for (auto &i : VecDoc::parse(("<svg xmlns=\"http://www.w3.org/2000/svg\">" + body.section('>', 0, 0).remove(QRegularExpression(" clip-path=\"[^\"]*\"")) + ">" + shapes + "</g></svg>").toUtf8(), {}).items)
+      box = box.united(i.bounds());
+    bool part = a["clipPathUnits"] == "objectBoundingBox";
+    double edge = part ? .001 : 1;
+    box.adjust(-edge, -edge, edge, edge);
+    ids << a["id"];
+    out += QStringView(text).mid(last, m.capturedStart() - last);
+    out += "<mask id=\"" + a["id"] + "\" maskUnits=\"" + (part ? "objectBoundingBox" : "userSpaceOnUse") + "\" maskContentUnits=\"" + (part ? "objectBoundingBox" : "userSpaceOnUse") +
+           QString("\" x=\"%1\" y=\"%2\" width=\"%3\" height=\"%4\">").arg(num(box.x()), num(box.y()), num(box.width()), num(box.height())) + body + "</mask>";
+    last = m.capturedEnd();
+  }
+  out += QStringView(text).mid(last);
+  static const QRegularExpression link("\\sclip-path\\s*=\\s*[\"']\\s*url\\(\\s*['\"]?#([^)'\"]+)['\"]?\\s*\\)\\s*[\"']"),
+      css("\\sstyle\\s*=\\s*\"([^\"]*?)clip-path\\s*:\\s*url\\(\\s*'?#([^)']+)'?\\s*\\)\\s*;?([^\"]*)\"");
+  out.replace(css, " clip-path=\"url(#\\2)\" style=\"\\1\\3\"");
+  text.clear();
+  last = 0;
+  for (auto it = link.globalMatch(out); it.hasNext();) {
+    auto m = it.next();
+    text += QStringView(out).mid(last, m.capturedStart() - last);
+    text += ids.contains(m.captured(1)) ? " mask=\"url(#" + m.captured(1) + ")\"" : QString();
+    last = m.capturedEnd();
+  }
+  return (text + QStringView(out).mid(last)).toUtf8();
+}
 QByteArray readySvg(const QByteArray &svg) {
+  if (svg.contains("<clipPath"))
+    return readySvg(clipsToMasks(svg));
   bool nested = svg.indexOf("<svg", svg.indexOf("<svg") + 4) > 0, blends = svg.contains("mix-blend-mode") && !svg.contains("comp-op");
   static const QByteArray plain = "mix-blend-mode: normal";
   if (blends && svg.count("mix-blend-mode") == svg.count(plain))
@@ -1197,6 +1302,7 @@ QByteArray readySvg(const QByteArray &svg) {
             keep += " " + one.captured();
         }
         QTransform t;
+        QRectF seen(length(a["x"]), length(a["y"]), a["width"].endsWith('%') ? 0 : length(a["width"]), a["height"].endsWith('%') ? 0 : length(a["height"]));
         t.translate(length(a["x"]), length(a["y"]));
         auto box = a["viewBox"].simplified().replace(',', ' ').split(' ', Qt::SkipEmptyParts);
         if (box.size() == 4 && box[2].toDouble() > 0 && box[3].toDouble() > 0) {
@@ -1212,6 +1318,10 @@ QByteArray readySvg(const QByteArray &svg) {
           }
           t.scale(sx, sy);
           t.translate(-box[0].toDouble(), -box[1].toDouble());
+        }
+        if (!seen.isEmpty() && t.isInvertible() && a["overflow"] != "visible" && a["overflow"] != "auto" && !a["style"].contains("overflow")) {
+          seen = t.inverted().mapRect(seen);
+          keep += QString(" data-clip=\"%1 %2 %3 %4\"").arg(num(seen.x()), num(seen.y()), num(seen.width()), num(seen.height()));
         }
         out += QString("<g transform=\"matrix(%1 %2 %3 %4 %5 %6)\"").arg(num(t.m11()), num(t.m12()), num(t.m21()), num(t.m22()), num(t.dx()), num(t.dy())) + keep + (empty ? "/>" : ">");
       }

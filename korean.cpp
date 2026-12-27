@@ -186,7 +186,9 @@ static const Korean texts{
     {"Addons", "애드온"},
     {"Advanced", "고급"},
     {"Project title", "프로젝트 이름"},
-    {"Drag blocks from the left into the script area and press the green flag to run them.\n\nCtrl+Z / Ctrl+Y   undo and redo\nCtrl+F   find in this sprite\nCtrl+S   save\nCtrl+wheel   zoom\nShift+green flag   turbo mode", "왼쪽의 블록을 스크립트 영역으로 끌어다 놓고 초록 깃발을 눌러 실행하세요.\n\nCtrl+Z / Ctrl+Y   되돌리기, 다시 실행\nCtrl+F   이 스프라이트에서 찾기\nCtrl+S   저장\nCtrl+휠   확대/축소\nShift+초록 깃발   터보 모드"},
+    {"Drag blocks from the left into the script area and press the green flag to run them.", "왼쪽의 블록을 스크립트 영역으로 끌어다 놓고 초록 깃발을 눌러 실행하세요."},
+    {"Help", "도움말"}, {"Undo and redo", "되돌리기, 다시 실행"}, {"Find in this sprite", "이 스프라이트에서 찾기"}, {"Zoom", "확대/축소"}, {"Ctrl+Wheel", "Ctrl+휠"}, {"Shift+Green flag", "Shift+초록 깃발"},
+    {"The project opens without it. Its blocks are kept, but they do nothing.", "이 확장 없이 프로젝트를 엽니다. 확장의 블록은 그대로 남지만 작동하지 않습니다."},
     {"Code", "코드"},
     {"Costumes", "모양"},
     {"Sounds", "소리"},
@@ -847,6 +849,19 @@ AssetsManager_getCostumeData=모양 {COSTUME} 의 {ATTRIBUTE}
 AssetsManager_getSoundData=소리 {SOUND} 의 {ATTRIBUTE}
 rngdepth_sort=모든 캐릭터를 y좌표 순서로 정렬하기
 rngdepth_join=이 캐릭터를 다른 캐릭터 바로 위에 놓기
+rng_tintSprite={TARGET} 의 색조를 {COLOR} (으)로 정하기
+rng_readTextFile={BASE_URL} 의 파일 {FILE_PATH} 에서 글자 읽기
+rng_readTextUrl={URL} 에서 글자 읽기
+rng_prefetch=에셋 미리 받기 {BASE_URL} 맵 {MAPS} 음악 {BGM} 보유 {OWNED} 캐릭터 리스트 {LIST} 받은 리스트 {DONE}
+rng_mapSharpen={PREFIX} (으)로 시작하는 모양을 선명하게 그리기
+rng_mapExact={PREFIX} (으)로 시작하는 모양을 화면 크기에 맞춰 선명하게 그리기
+rng_mapPixels=선명하게 그린 모양의 화소 (백만)
+rng_depthSort=모든 캐릭터를 y좌표 순서로 정렬하기
+rng_depthJoin=이 캐릭터를 다른 캐릭터 바로 위에 놓기
+rng_whenKey={KEY} 키를 눌렀을 때
+rng_setFPS=게임 속도는 그대로 두고 1초에 {FPS} 번 그리기
+rng_drawOnly=화면을 그릴 때만 이 스크립트 실행하기
+rng_getFPS=1초에 그리는 횟수
 )";
 QString koreanMessage(const QString &op) {
   static const auto all = [] {

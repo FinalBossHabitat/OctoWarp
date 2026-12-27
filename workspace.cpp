@@ -243,7 +243,6 @@ QVector<const Category *> Workspace::visibleCategories() const {
   QVector<const Category *> out;
   for (auto c : categories())
     if ((c->id != "list" || addonFlag("data-category-tweaks-v2", "separateListCategory")) &&
-        (c->id != "vectortools" || addonOn("vector-tools")) &&
         (!c->extension || extensions.contains(c->id)))
       out << c;
   return out;
@@ -446,8 +445,6 @@ void Workspace::buildPalette() {
       dataBlocks(ListData, y);
     } else if (c->id == "table") {
       dataBlocks(TableData, y);
-    } else if (c->id == "vectortools") {
-      text(FlyItem::Button, T("Open the vector optimizer"), c->id, "optimize");
     } else if (c->id == "procedures") {
       text(FlyItem::Button, T("Make a Block"), c->id, "new-block");
       for (auto v : blocks) {

@@ -30,6 +30,16 @@ struct Compiler {
   }
   Obj block(const QString &id) const { return unit.blocks.value(id).toObject(); }
 
+  // Text such as "0" may reach "switch costume", where it is a name before it
+  // is a number.
+  bool namesCostume(const Obj &b, const QString &text) const {
+    if (b["opcode"].toString().startsWith("operator_"))
+      return false;
+    for (auto &c : t.sprite->costumes)
+      if (c->name == text)
+        return true;
+    return false;
+  }
   void input(const Obj &b, const QString &name, bool boolean = false) {
     auto a = b["inputs"].toObject().value(name).toArray();
     auto v = a.at(1);
@@ -37,7 +47,7 @@ struct Compiler {
       auto lit = v.toArray();
       int kind = lit.at(0).toInt();
       auto text = lit.at(1).toVariant().toString();
-      push(kind == 11 ? Value(text) : Value::literal(text));
+      push(kind == 11 || (kind == 10 && namesCostume(b, text)) ? Value(text) : Value::literal(text));
     } else if (v.isString() && unit.blocks.contains(v.toString()))
       expression(v.toString());
     else
@@ -168,9 +178,8 @@ struct Compiler {
     } else {
       // Menu shadows and unknown reporters evaluate to their field.
       auto f = b["fields"].toObject();
-      push(f.isEmpty() ? Value(0)
-                       : Value::literal(
-                             f.begin()->toArray().at(0).toVariant().toString()));
+      // It stays text: a costume called "0" is not costume number 0.
+      push(f.isEmpty() ? Value(0) : Value(f.begin()->toArray().at(0).toVariant().toString()));
     }
   }
   void body(const Obj &b, const char *name) {
@@ -807,6 +816,7 @@ void VM::edgeHats() {
 void VM::step() {
   if (paused)
     return;
+  untilDraw = untilDraw > 0 ? untilDraw - 1 : perDraw - 1;
   for (auto &t : order) {
     t->lastX = t->x;
     t->lastY = t->y;
@@ -832,6 +842,10 @@ void VM::step() {
       auto th = threads[i];
       if (th->done)
         continue;
+      if (th->drawOnly && !drawing()) {
+        redraw = true; // one round is enough for this step
+        continue;
+      }
       stepThread(*th);
       if (th->done) {
         if (th->report)
@@ -1320,6 +1334,8 @@ void VM::load(const Project &project) {
     } catch (const QString &) {
     }
   }
+  perDraw = 1;
+  untilDraw = 0;
   answer.clear();
   temps.clear();
   storage.clear();

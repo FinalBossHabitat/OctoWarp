@@ -140,7 +140,7 @@ PaintEditor::PaintEditor(QWidget *parent) : QWidget(parent) {
   auto exclusive = new QButtonGroup(this);
   for (auto [key, label] : {std::pair{"select", T("Select")}, {"reshape", T("Reshape")}, {"brush", T("Brush")},
                             {"eraser", T("Eraser")}, {"pen", T("Outline Pen")}, {"fill", T("Fill")}, {"text", T("Text")}, {"line", T("Line")},
-                            {"circle", T("Circle")}, {"rect", T("Rectangle")}, {"polygon", T("Polygon and star")}, {"shapes", T("Shapes")}, {"arrow", T("Arrow")}}) {
+                            {"circle", T("Circle")}, {"rect", T("Rectangle")}, {"polygon", T("Polygon and star")}}) {
     auto b = new QToolButton;
     b->setCheckable(true);
     b->setFixedSize(40, 40);
@@ -265,7 +265,7 @@ void PaintEditor::resizeEvent(QResizeEvent *e) { compactTools(this, e->size().wi
 
 QBrush PaintEditor::brush(bool outline, const QRectF &box) const {
   auto a = outline ? stroke : fill, b = outline ? stroke2 : fill2;
-  int kind = (outline ? strokeKind : fillKind)->currentIndex();
+  int kind = outline ? strokeKind : fillKind;
   if (!kind || box.isNull())
     return a.alpha() ? QBrush(a) : QBrush(Qt::NoBrush);
   auto c = box.center();
@@ -273,20 +273,21 @@ QBrush PaintEditor::brush(bool outline, const QRectF &box) const {
   if (kind == 3) {
     QRadialGradient g(c, qMax(1., qMax(box.width(), box.height()) / 2), c);
     g.setStops(stops);
+    g.setInterpolationMode(QGradient::ComponentInterpolation); // as browsers do
     return g;
   }
   QLinearGradient g = kind == 1 ? QLinearGradient(box.left(), c.y(), qMax(box.right(), box.left() + 1), c.y())
                                 : QLinearGradient(c.x(), box.top(), c.x(), qMax(box.bottom(), box.top() + 1));
   g.setStops(stops);
+  g.setInterpolationMode(QGradient::ComponentInterpolation); // as browsers do
   return g;
 }
 void PaintEditor::adopt(const VecItem &item) {
-  auto take = [](const QBrush &b, QColor &one, QColor &two, QComboBox *kind) {
-    QSignalBlocker quiet(kind);
+  auto take = [](const QBrush &b, QColor &one, QColor &two, int &kind) {
     auto g = b.gradient();
     if (!g || g->stops().isEmpty()) {
       one = b.color();
-      kind->setCurrentIndex(0);
+      kind = 0;
       return;
     }
     one = g->stops().first().second;
@@ -296,7 +297,7 @@ void PaintEditor::adopt(const VecItem &item) {
       auto d = static_cast<const QLinearGradient *>(g)->finalStop() - static_cast<const QLinearGradient *>(g)->start();
       k = std::fabs(d.x()) >= std::fabs(d.y()) ? 1 : 2;
     }
-    kind->setCurrentIndex(k);
+    kind = k;
   };
   if (item.kind != VecItem::Raw) {
     if (item.fill.style() != Qt::NoBrush)
@@ -357,8 +358,6 @@ void PaintEditor::useFont(const QString &name) {
 void PaintEditor::showOptions() {
   for (auto &o : options)
     o.box->setVisible(o.when(canvas->tool, canvas->vector));
-  fill2Button->setVisible(fillKind->currentIndex());
-  stroke2Button->setVisible(strokeKind->currentIndex());
   for (int i = 0; i < 3; ++i) {
     aligns[i]->setChecked(i == align);
     joins[i]->setChecked(joins[i]->property("value").toInt() == int(join));
@@ -431,16 +430,6 @@ void PaintEditor::buildOptions(QVBoxLayout *to) {
     l->addWidget(c);
     return c;
   };
-  auto swatch = [&](QBoxLayout *l, const QString &tip, int which) {
-    auto b = new QPushButton;
-    b->setFixedSize(40, 30);
-    b->setToolTip(tip);
-    b->setAccessibleName(tip);
-    b->setFocusPolicy(Qt::NoFocus);
-    connect(b, &QPushButton::clicked, this, [this, which] { pickColor(which); });
-    l->addWidget(b);
-    return b;
-  };
   // Combining shapes
   auto l = box({}, [](const QString &t, bool v) { return v && t == "select"; });
   for (auto [key, label] : {std::pair{"merge", "Merge"}, {"mask", "Mask"}, {"subtract", "Subtract"}, {"exclude", "Exclude"}})
@@ -474,67 +463,7 @@ void PaintEditor::buildOptions(QVBoxLayout *to) {
   spoke = number(l, T("Spoke ratio"), 5, 100, 100);
   spoke->setSuffix("%");
   spoke->setFixedWidth(70);
-  l = box({}, in("shapes"));
-  shapeButton = new QToolButton;
-  shapeButton->setObjectName("toolMenu");
-  shapeButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-  shapeButton->setPopupMode(QToolButton::InstantPopup);
-  shapeButton->setText(T("Choose a shape"));
-  shapeButton->setIconSize({22, 22});
-  shapeButton->setFocusPolicy(Qt::NoFocus);
-  l->addWidget(shapeButton);
-  auto art = [](const QString &name) {
-    QPixmap pm(56, 56);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    auto path = shapeArt(name);
-    auto b = path.boundingRect();
-    double k = 48 / qMax(b.width(), b.height());
-    p.translate(28, 28);
-    p.scale(k, k);
-    p.translate(-b.center());
-    p.fillPath(path, theme().accent);
-    return QIcon(pm);
-  };
-  auto menu = new QMenu(shapeButton);
-  shapeButton->setMenu(menu);
-  connect(menu, &QMenu::aboutToShow, this, [this, menu, art] {
-    if (!menu->isEmpty())
-      return;
-    auto sheet = new QWidget;
-    auto rows = new QVBoxLayout(sheet);
-    for (auto &[title, names] : shapeGroups()) {
-      auto h = new QLabel(T(title));
-      h->setObjectName("head");
-      rows->addWidget(h);
-      auto grid = new QGridLayout;
-      grid->setSpacing(4);
-      rows->addLayout(grid);
-      int n = 0;
-      for (auto &name : names) {
-        auto b = new QToolButton;
-        b->setFixedSize(38, 38);
-        b->setIconSize({28, 28});
-        b->setIcon(art(name));
-        connect(b, &QToolButton::clicked, this, [this, menu, art, name] {
-          shapeName = name;
-          shapeButton->setIcon(art(name));
-          menu->close();
-        });
-        grid->addWidget(b, n / 8, n % 8);
-        ++n;
-      }
-      grid->setColumnStretch(8, 1);
-    }
-    auto a = new QWidgetAction(menu);
-    a->setDefaultWidget(sheet);
-    menu->addAction(a);
-  });
-  shapeButton->setIcon(art(shapeName));
-  l = box(T("Thickness"), in("arrow"));
-  arrowSize = number(l, T("Thickness"), 1, 500, 10);
-  l = box({}, [](const QString &t, bool v) { return !v && QStringList{"circle", "rect", "polygon", "shapes", "arrow"}.contains(t); });
+  l = box({}, [](const QString &t, bool v) { return !v && QStringList{"circle", "rect", "polygon"}.contains(t); });
   auto filling = choice(l, T("Shape style"), {T("Filled"), T("Outlined")});
   connect(filling, &QComboBox::currentIndexChanged, this, [this](int i) { hollow = i; });
   // Text
@@ -566,21 +495,6 @@ void PaintEditor::buildOptions(QVBoxLayout *to) {
     });
     ++side_;
   }
-  // Gradients
-  const QStringList kinds{T("Solid"), T("Left to right"), T("Top to bottom"), T("From the center")};
-  When filled = [](const QString &t, bool v) {
-    return QStringList{"fill", "circle", "rect", "polygon", "shapes", "arrow"}.contains(t) ? v || t != "fill" : v && t == "select";
-  };
-  l = box(T("Fill"), filled);
-  fillKind = choice(l, T("Fill style"), kinds);
-  fill2Button = swatch(l, T("Second color"), 2);
-  l = box(T("Outline"), [this](const QString &t, bool v) {
-    return v && hasStroke && QStringList{"select", "circle", "rect", "polygon", "shapes", "arrow", "pen", "line"}.contains(t);
-  });
-  strokeKind = choice(l, T("Outline style"), kinds);
-  stroke2Button = swatch(l, T("Second color"), 3);
-  connect(fillKind, &QComboBox::activated, this, [this] { showOptions(); canvas->applyFill(); });
-  connect(strokeKind, &QComboBox::activated, this, [this] { showOptions(); canvas->applyStroke(); });
   // Corners and ends of lines
   When lines = [](const QString &t, bool v) { return t == "line" || (v && (t == "reshape" || t == "pen")); };
   l = box({}, lines);
@@ -767,19 +681,15 @@ void PaintEditor::restyle() {
     it.key()->setIcon(icon(it.value(), tool ? (it.key()->isChecked() ? QColor(Qt::white) : QColor("#99aacc"))
                                             : theme().accent));
   }
-  auto paint = [](QPushButton *b, QColor c, bool none) {
-    b->setIcon(colorSample(c, {36, 26}, none));
+  fillButton->setIcon(gradientSample(gradients(false) ? fillKind : 0, fill, fill2, {36, 26}));
+  strokeButton->setIcon(hasStroke ? gradientSample(gradients(true) ? strokeKind : 0, stroke, stroke2, {36, 26}) : colorSample(stroke, {36, 26}, true));
+  for (auto b : {fillButton, strokeButton})
     b->setIconSize({36, 26});
-  };
-  paint(fillButton, fill, fill.alpha() == 0);
-  paint(strokeButton, stroke, !hasStroke);
-  paint(fill2Button, fill2, fill2.alpha() == 0);
-  paint(stroke2Button, stroke2, stroke2.alpha() == 0);
 }
 void PaintEditor::setTool(const QString &t) {
   canvas->setTool(t);
   // Something without a colour cannot be drawn with.
-  if (!fill.alpha() && (t == "brush" || t == "text" || t == "fill" || ((t == "circle" || t == "rect" || t == "polygon" || t == "shapes" || t == "arrow") && !hasStroke)))
+  if (!fill.alpha() && (t == "brush" || t == "text" || t == "fill" || ((t == "circle" || t == "rect" || t == "polygon") && !hasStroke)))
     fill = QColor("#9966ff");
   if (t == "line" || t == "pen") {
     if (!hasStroke && !stroke.alpha())
@@ -822,22 +732,41 @@ void PaintEditor::pickColor(int which) {
     picker->open(QColor(settings.value("canvas", "#ffffff").toString()), QCursor::pos());
     return;
   }
-  connect(picker, &ColorPicker::picked, this, [this, which](QColor c) {
-    if (which == 1) {
-      hasStroke = c.alpha() > 0;
+  auto use = [this, which](int kind, QColor a, QColor b) {
+    if (which) {
+      hasStroke = kind || a.alpha() > 0;
       if (hasStroke) {
-        stroke = c;
+        stroke = a;
         if (!width->value())
           width->setValue(4);
       }
     } else
-      (which == 0 ? fill : which == 2 ? fill2 : stroke2) = c;
-    which & 1 ? canvas->applyStroke() : canvas->applyFill();
+      fill = a;
+    if (gradients(which)) {
+      (which ? strokeKind : fillKind) = kind;
+      (which ? stroke2 : fill2) = b;
+    }
+    which ? canvas->applyStroke() : canvas->applyFill();
     showOptions();
     restyle();
-  });
-  auto b = std::array{fillButton, strokeButton, fill2Button, stroke2Button}[size_t(which)];
-  picker->open(std::array{fill, stroke, fill2, stroke2}[size_t(which)], b->mapToGlobal(QPoint(0, b->height() + 6)), true, true);
+  };
+  auto b = which ? strokeButton : fillButton;
+  auto at = b->mapToGlobal(QPoint(0, b->height() + 6));
+  if (gradients(which)) {
+    connect(picker, &ColorPicker::pairPicked, this, use);
+    picker->openPair(which ? strokeKind : fillKind, which && !hasStroke ? QColor(0, 0, 0, 0) : which ? stroke : fill, which ? stroke2 : fill2, at);
+  } else {
+    connect(picker, &ColorPicker::picked, this, [use](QColor c) { use(0, c, c); });
+    picker->open(which ? stroke : fill, at, true, true);
+  }
+}
+// Whether the tool in use can paint with two colors.
+bool PaintEditor::gradients(bool outline) const {
+  auto &t = canvas->tool;
+  bool v = canvas->vector, shape = QStringList{"circle", "rect", "polygon"}.contains(t);
+  if (outline)
+    return v && (shape || t == "select" || t == "pen" || t == "line");
+  return shape || (v && (t == "fill" || t == "select"));
 }
 void PaintEditor::setCostume(const QString &n, const QByteArray &data, bool vector,
                              QPointF center, double resolution, bool fit) {
@@ -1514,7 +1443,7 @@ QPainterPath PaintCanvas::shape(QPointF a, QPointF b, bool constrain) const {
   QPainterPath p;
   auto d = b - a;
   if (constrain) {
-    if (tool == "line" || tool == "arrow") {
+    if (tool == "line") {
       double step = M_PI / 4, angle = std::round(std::atan2(d.y(), d.x()) / step) * step, len = std::hypot(d.x(), d.y());
       d = QPointF(std::cos(angle), std::sin(angle)) * len;
     } else {
@@ -1526,22 +1455,6 @@ QPainterPath PaintCanvas::shape(QPointF a, QPointF b, bool constrain) const {
   if (tool == "line") {
     p.moveTo(a);
     p.lineTo(a + d);
-  } else if (tool == "arrow") {
-    double len = std::hypot(d.x(), d.y()), half = ui->arrowSize->value() / 2., head = qMin(len, half * 3 + 6);
-    if (len < .01)
-      return p;
-    QPointF along = d / len, side(-along.y(), along.x()), neck = a + along * (len - head);
-    double wing = half * 2 + 4;
-    p.addPolygon(QPolygonF({a + side * half, neck + side * half, neck + side * wing, a + d, neck - side * wing, neck - side * half, a - side * half}));
-    p.closeSubpath();
-  } else if (tool == "shapes") {
-    p = shapeArt(ui->shapeName);
-    auto box = p.boundingRect();
-    QTransform t;
-    t.translate(r.x(), r.y());
-    t.scale(r.width() / box.width(), r.height() / box.height());
-    t.translate(-box.x(), -box.y());
-    p = t.map(p);
   } else if (tool == "polygon") {
     int n = ui->sides->value();
     double inner = ui->spoke->value() / 100.;
@@ -2854,8 +2767,7 @@ static const Korean texts{
     {"Select a shape first.", "먼저 도형을 선택하세요."}, {"Select something first.", "먼저 무언가를 선택하세요."},
     {"Curved", "곡선"}, {"Pointed", "꺾은선"}, {"Square brush", "네모 붓"}, {"Eraser shape", "지우개 모양"}, {"Round eraser", "둥근 지우개"},
     {"Smoothing", "부드럽게"}, {"Corner size", "모서리 크기"}, {"Sides", "변의 수"}, {"Spoke ratio", "꼭짓점 비율"},
-    {"Polygon and star", "다각형과 별"}, {"Shapes", "도형"}, {"Arrow", "화살표"}, {"Choose a shape", "도형 고르기"}, {"Thickness", "두께"}, {"Cut", "잘라내기"}, {"Brush size", "붓 크기"}, {"Eraser size", "지우개 크기"},
-    {"Basic", "기본"}, {"Symbols", "기호"}, {"Objects", "사물"}, {"Speech", "말풍선"}, {"Block shapes", "블록"}, 
+    {"Polygon and star", "다각형과 별"}, {"Swap colors", "두 색 바꾸기"}, {"Cut", "잘라내기"}, {"Brush size", "붓 크기"}, {"Eraser size", "지우개 크기"},
     {"Shape style", "도형 스타일"}, {"Filled", "채움"}, {"Outlined", "윤곽선만"}, {"Bold", "굵게"}, {"Italic", "기울임"},
     {"Align left", "왼쪽 정렬"}, {"Align center", "가운데 정렬"}, {"Align right", "오른쪽 정렬"},
     {"Solid", "단색"}, {"Left to right", "왼쪽에서 오른쪽"}, {"Top to bottom", "위에서 아래"}, {"From the center", "가운데에서 바깥"},
