@@ -4,6 +4,7 @@
 #include "project.h"
 #include "specs.h"
 #include "value.h"
+#include "web.h"
 #include <QPainter>
 #include <QtSvg/QSvgRenderer>
 #include <functional>
@@ -389,6 +390,7 @@ public:
   Mixer mixer;
   Recorder mic;
   std::shared_ptr<Assets> assets;
+  Web web;
   ExtensionHost *extensions = nullptr;
   bool redraw = false;
   double mouseX = 0, mouseY = 0;

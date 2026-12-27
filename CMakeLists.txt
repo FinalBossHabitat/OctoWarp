@@ -14,7 +14,7 @@ pkg_check_modules(SNDFILE REQUIRED IMPORTED_TARGET sndfile)
 add_executable(octowarp WIN32
   main.cpp editor.cpp dialogs.cpp workspace.cpp blockview.cpp stage.cpp paint.cpp vector.cpp
   sounds.cpp ui.cpp vm.cpp prims.cpp render.cpp effects.cpp natives.cpp extensions.cpp specs.cpp
-  value.cpp audio.cpp project.cpp lang.cpp korean.cpp addons.cpp panels.cpp blocktools.cpp vectortools.cpp tables.cpp)
+  value.cpp audio.cpp project.cpp lang.cpp korean.cpp addons.cpp panels.cpp blocktools.cpp vectortools.cpp tables.cpp web.cpp)
 if(WIN32)
   enable_language(RC)
   target_sources(octowarp PRIVATE octowarp.rc)

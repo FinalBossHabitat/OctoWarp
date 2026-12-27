@@ -279,6 +279,10 @@ Editor::Editor(bool quiet) : headless(quiet) {
     if (!f.open(QIODevice::WriteOnly) || f.write(text.toUtf8()) < 0 || !f.commit())
       warn(T("Could not save"), f.errorString());
   }, Qt::QueuedConnection);
+  vm.web.on = !headless && settings.value("webDownloads", false).toBool();
+  vm.web.asks = !headless;
+  connect(&vm.web, &Web::onWanted, this, [this] { askAboutWeb({}); });
+  connect(&vm.web, &Web::siteWanted, this, &Editor::askAboutWeb);
   loadBackpack();
   buildUi();
   connect(&vm, &VM::backdropChanged, this, [this] {
@@ -341,6 +345,7 @@ void Editor::warn(const QString &t, const QString &text) {
 }
 void Editor::load(Project p, const QString &name) {
   vm.mic.stop();
+  vm.web.reset();
   extensions.clear();
   project = std::move(p);
   history.clear();

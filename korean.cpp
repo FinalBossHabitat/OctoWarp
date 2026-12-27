@@ -3,6 +3,19 @@
 
 // Korean texts of the interface.
 static const Korean texts{
+    {"Web", "웹"},
+    {"Web downloads", "웹 다운로드"},
+    {"Lets projects load files from the web. OctoWarp asks before it contacts a site.", "프로젝트가 웹에서 파일을 불러올 수 있게 합니다. 사이트에 접속하기 전에 먼저 물어봅니다."},
+    {"This project wants to load files from the web. Web downloads are turned off.\n\nIf you turn them on, OctoWarp still asks before it contacts a site. You can turn them off again in Advanced Settings.", "이 프로젝트가 웹에서 파일을 불러오려고 합니다. 웹 다운로드는 꺼져 있습니다.\n\n켜더라도 사이트에 접속하기 전에 먼저 물어봅니다. 고급 설정에서 다시 끌 수 있습니다."},
+    {"This project wants to download files from this site:", "이 프로젝트가 다음 사이트에서 파일을 내려받으려고 합니다:"},
+    {"The site sees your internet address and the file addresses the project asks for. Your answer counts until another project is opened.", "사이트는 사용자의 인터넷 주소와 프로젝트가 요청하는 파일 주소를 알 수 있습니다. 이 선택은 다른 프로젝트를 열 때까지 유지됩니다."},
+    {"The connection is not encrypted.", "연결이 암호화되지 않습니다."},
+    {"Not now", "나중에"},
+    {"Don't allow", "허용 안 함"},
+    {"Allow", "허용"},
+    {"Turn on", "켜기"},
+    {"Fetch", "가져오기"},
+    {"This project contains the custom extension \"%1\". It cannot see your files, and it reaches the web only when you allow it. Load it?", "이 프로젝트에는 사용자 확장 \"%1\"이(가) 있습니다. 사용자의 파일은 볼 수 없고, 웹에는 허용한 경우에만 접속합니다. 불러올까요?"},
     {"width", "너비"},
     {"height", "높이"},
     {"min x", "최소 x"},
@@ -813,6 +826,8 @@ localstorage_getAll=저장된 모든 이름
 localstorage_removeAll=저장 공간 비우기
 localstorage_keyCount=저장된 키의 수
 localstorage_itemOfKey={NUM} 번째 키
+fetch_get={URL} 가져오기
+textloader_readTextFile={BASE_URL} 의 파일 {FILE_PATH} 에서 글자 읽기
 files_download={text} 을(를) {file} (으)로 다운로드하기
 textloader_readTextUrl={URL} 에서 글자 읽기
 textloader_prefetch=에셋 미리 받기 {BASE_URL} 맵 {MAPS} 음악 {BGM} 보유 {OWNED} 캐릭터 리스트 {LIST} 받은 리스트 {DONE}

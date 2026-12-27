@@ -387,10 +387,38 @@ bool readDataUrl(const QString &url, QByteArray &data, QString &type) {
   data = head.endsWith(";base64") ? QByteArray::fromBase64(body) : QByteArray::fromPercentEncoding(body);
   return !data.isEmpty();
 }
-bool addCostumeTo(Ctx &c, const QString &name, const QString &url) {
+// A file given as a data: address or, when downloads are on, as a web address.
+struct Source {
   QByteArray data;
   QString type;
-  if (!readDataUrl(url, data, type) || !type.startsWith("image/"))
+  Web::Job job;
+  bool ready() {
+    if (!job)
+      return true;
+    if (!job->done)
+      return false;
+    data = job->data;
+    type = job->type;
+    // Some sites send everything as plain text.
+    if (!type.startsWith("image/") && !type.startsWith("audio/")) {
+      auto head = data.left(600).trimmed();
+      type = data.startsWith("\x89PNG") ? "image/png" : data.startsWith("\xff\xd8") ? "image/jpeg" : head.startsWith("GIF8") ? "image/gif"
+           : head.contains("<svg") ? "image/svg+xml" : QString();
+    }
+    job = nullptr;
+    return true;
+  }
+};
+Source openSource(Ctx &c, const QString &url) {
+  Source s;
+  if (!readDataUrl(url, s.data, s.type) && url.trimmed().startsWith("http", Qt::CaseInsensitive))
+    s.job = c.vm.web.get(url);
+  return s;
+}
+bool addCostumeTo(Ctx &c, const QString &name, const Source &source) {
+  auto data = source.data;
+  auto type = source.type;
+  if (data.isEmpty() || !type.startsWith("image/"))
     return false;
   bool svg = type == "image/svg+xml";
   double cx = -1, cy = -1;
@@ -423,10 +451,9 @@ bool addCostumeTo(Ctx &c, const QString &name, const QString &url) {
   c.t.sprite->costumes << made;
   return true;
 }
-bool addSoundTo(Ctx &c, const QString &name, const QString &url) {
-  QByteArray data;
-  QString type;
-  if (!readDataUrl(url, data, type))
+bool addSoundTo(Ctx &c, const QString &name, const Source &source) {
+  auto &data = source.data;
+  if (data.isEmpty())
     return false;
   QString format = data.startsWith("RIFF") ? "wav" : data.startsWith("OggS") ? "ogg" : "mp3";
   QStringList names;
@@ -1066,21 +1093,119 @@ void addNativePrimitives(QHash<QString, PrimDef> &t) {
   t["localstorage_itemOfKey"] = {DO { return store(c).keys().value(int(qBound(0., a[0].num(), 1e9)) - 1); }, {"NUM"}};
   t["files_download"] = {DO { emit c.vm.saveWanted(a[0].str(), a[1].str()); return {}; }, {"text", "file"}};
   // ---- text from the web
-  t["textloader_prefetch"] = {DO { IGNORE; return {}; }, {}}; // only a speed-up
-  t["textloader_readTextUrl"] = {
+  t["textloader_prefetch"] = {
       DO {
-        QUrl url(a[0].str().trimmed());
-        if (url.isEmpty())
+        auto base = a[0].str().trimmed();
+        if (base.isEmpty())
+          return {};
+        if (!base.endsWith('/'))
+          base += '/';
+        auto array = [](const Value &v) {
+          QStringList l;
+          for (auto i : QJsonDocument::fromJson(v.str().toUtf8()).array())
+            l << i.toVariant().toString();
+          return l;
+        };
+        auto stored = [&](const QString &name) {
+          QStringList l;
+          for (auto &v : c.vm.stageTarget().lists)
+            if (v->name == name)
+              for (auto &i : v->items)
+                l << i.str();
+          return l;
+        };
+        QStringList paths;
+        for (auto &n : array(a[1]))
+          paths << "maps/" + n + ".txt";
+        auto owned = array(a[3]);
+        for (auto &n : array(a[2]))
+          if (!owned.contains(n))
+            paths << "bgm/" + n + ".txt";
+        auto have = stored(a[5].str());
+        QSet<QString> done(have.begin(), have.end());
+        for (auto &l : a[4].str().split(','))
+          for (auto &n : stored(l))
+            if (!n.isEmpty() && !done.contains(n) && !n.contains("사용불가") && !n.contains("빈칸"))
+              paths << "characters/" + n + ".txt";
+        for (auto &p : paths)
+          p.prepend(base);
+        c.vm.web.early(paths);
+        return {};
+      },
+      {"BASE_URL", "MAPS", "BGM", "OWNED", "LIST", "DONE"}};
+  static const auto readText = [](Ctx &c, const QString &address) -> Value {
+    QUrl url(address.trimmed());
+    if (address.trimmed().isEmpty())
+      return "Error: 주소가 비어 있습니다.";
+    if (!url.isValid() || url.scheme().isEmpty())
+      return "Error: 올바르지 않은 주소입니다.";
+    if (url.scheme() != "https" && url.scheme() != "http")
+      return "Error: HTTP 또는 HTTPS 주소만 사용할 수 있습니다.";
+    auto job = c.vm.web.get(address, 3);
+    c.th.pollResult = true;
+    c.th.poll = [job](Ctx &, Value &v) {
+      if (!job->done)
+        return false;
+      v = job->ok() ? QString::fromUtf8(job->data)
+          : job->error == "timeout" ? QString("Error: 요청 시간이 초과되었습니다.") : "Error: " + job->error;
+      return true;
+    };
+    return {};
+  };
+  t["textloader_readTextUrl"] = {DO { return readText(c, a[0].str()); }, {"URL"}};
+  t["textloader_readTextFile"] = {
+      DO {
+        auto base = a[0].str().trimmed(), path = a[1].str().trimmed();
+        if (base.isEmpty())
           return "Error: 주소가 비어 있습니다.";
-        if (!url.isValid() || (url.scheme() != "https" && url.scheme() != "http"))
-          return "Error: HTTP 또는 HTTPS 주소만 사용할 수 있습니다.";
-        // OctoWarp does not use the network; this is what the block says offline.
-        return "Error: Failed to fetch";
+        if (path.isEmpty())
+          return "Error: 파일 경로가 비어 있습니다.";
+        if (path.startsWith('/'))
+          path.remove(0, 1);
+        return readText(c, QUrl(base.endsWith('/') ? base : base + '/').resolved(QUrl(path)).toString());
+      },
+      {"BASE_URL", "FILE_PATH"}};
+  t["fetch_get"] = {
+      DO {
+        auto job = c.vm.web.get(a[0].str());
+        c.th.pollResult = true;
+        c.th.poll = [job](Ctx &, Value &v) {
+          if (!job->done)
+            return false;
+          v = QString::fromUtf8(job->data);
+          return true;
+        };
+        return {};
       },
       {"URL"}};
   // ---- costumes and sounds as data
-  t["AssetsManager_addCostume"] = {DO { if (addCostumeTo(c, a[0].str(), a[1].str())) c.vm.setCostumeIndex(c.t, double(c.t.sprite->costumes.size()) - 1); return {}; }, {"NAME", "URL"}};
-  t["AssetsManager_addSound"] = {DO { addSoundTo(c, a[0].str(), a[1].str()); return {}; }, {"NAME", "URL"}};
+  static const auto addAll = [](Ctx &c, bool sound, QStringList names, std::vector<Source> from) {
+    auto all = std::make_shared<std::vector<Source>>(std::move(from));
+    auto finish = [=](Ctx &x) {
+      bool added = false;
+      for (size_t i = 0; i < all->size(); ++i)
+        added |= sound ? addSoundTo(x, names[qsizetype(i)], (*all)[i]) : addCostumeTo(x, names[qsizetype(i)], (*all)[i]);
+      if (added && !sound)
+        x.vm.setCostumeIndex(x.t, double(x.t.sprite->costumes.size()) - 1);
+      x.vm.redraw = true;
+    };
+    auto ready = [all] {
+      bool yes = true;
+      for (auto &s : *all)
+        yes &= s.ready();
+      return yes;
+    };
+    if (ready())
+      return finish(c);
+    c.th.poll = [=](Ctx &x, Value &) {
+      if (!ready())
+        return false;
+      finish(x);
+      return true;
+    };
+  };
+  t["AssetsManager_addCostume"] = {DO { addAll(c, false, {a[0].str()}, {openSource(c, a[1].str())}); return {}; }, {"NAME", "URL"}};
+  t["AssetsManager_addSound"] = {DO { addAll(c, true, {a[0].str()}, {openSource(c, a[1].str())}); return {}; }, {"NAME", "URL"}};
   t["AssetsManager_addPack"] = {
       DO {
         Json pack;
@@ -1090,17 +1215,20 @@ void addNativePrimitives(QHash<QString, PrimDef> &t) {
           auto v = pack.find(key.str());
           return !v ? std::vector<Json>() : v->list() ? v->items : std::vector<Json>{*v};
         };
-        bool sound = a[1].str() == "소리", added = false;
+        bool sound = a[1].str() == "소리";
+        QStringList names;
+        std::vector<Source> from;
         auto wanted = list(a[2]), data = list(a[3]);
         for (size_t i = 0; i < wanted.size() && i < data.size(); ++i) {
           auto n = wanted[i].value().str();
           if ((sound ? soundAt(c, n) : costumeAt(c, n)) >= 0)
             continue;
-          added |= sound ? addSoundTo(c, n, data[i].value().str()) : addCostumeTo(c, n, data[i].value().str());
+          if (names.contains(n))
+            continue;
+          names << n;
+          from.push_back(openSource(c, data[i].value().str()));
         }
-        if (added && !sound)
-          c.vm.setCostumeIndex(c.t, double(c.t.sprite->costumes.size()) - 1);
-        c.vm.redraw = true;
+        addAll(c, sound, names, std::move(from));
         return {};
       },
       {"PACK", "KIND", "NAMES", "URLS"}};
@@ -1252,7 +1380,11 @@ c files_download download {text:t=Hello, world!} as {file:t=save.txt}
 )");
   add("textloader", "Text Loader", "#ff0000", R"(
 r textloader_readTextUrl read text from {URL:t=https://}
+r textloader_readTextFile read text file {FILE_PATH:t=folder/file.txt} at {BASE_URL:t=https://}
 c textloader_prefetch fetch assets early from {BASE_URL:t=} maps {MAPS:t=[]} music {BGM:t=[]} owned {OWNED:t=[]} character lists {LIST:t=} received list {DONE:t=}
+)");
+  add("fetch", "Fetch", "#0fbd8c", R"(
+r fetch_get GET {URL:t=https://extensions.turbowarp.org/hello.txt}
 )");
   add("AssetsManager", "Asset Manager", "#57b1ca", R"(
 c AssetsManager_addCostume add costume {NAME:t=costume1} from {URL:t=}

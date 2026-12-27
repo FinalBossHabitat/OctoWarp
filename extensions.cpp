@@ -2,6 +2,7 @@
 #include "specs.h"
 #include <QJSValueIterator>
 #include <QThread>
+#include <QTimer>
 #include <algorithm>
 
 static const char *prelude = R"JS(
@@ -44,15 +45,57 @@ var Scratch = (function () {
       isPenguinMod: false,
       register: function (e) { registered.push(e); }
     },
-    canFetch: function () { return Promise.resolve(false); },
-    fetch: function () {
-      return Promise.reject(new Error('Network access is not available'));
+    canFetch: function () { return Promise.resolve(__web.allowed()); },
+    fetch: function (url, options) {
+      return new Promise(function (resolve, reject) {
+        if (options && options.method && String(options.method).toUpperCase() !== 'GET')
+          return reject(new TypeError('Only GET requests are available'));
+        __web.get(String(url && url.url || url), function (status, reason, type, text, data) {
+          if (!status)
+            return reject(new TypeError('Failed to fetch'));
+          resolve({
+            ok: status >= 200 && status < 300, status: status, statusText: reason, url: String(url),
+            headers: { get: function (n) { return String(n).toLowerCase() === 'content-type' ? type : null; } },
+            text: function () { return Promise.resolve(text); },
+            json: function () { return new Promise(function (ok) { ok(JSON.parse(text)); }); },
+            arrayBuffer: function () { return Promise.resolve(data); }
+          });
+        });
+      });
     },
     __registered: registered
   };
 })();
 var self = this, window = undefined;
 )JS";
+
+// What scripts see of the web: whole files, after the user said yes.
+class WebBridge : public QObject {
+  Q_OBJECT
+public:
+  explicit WebBridge(Web &w) : web(w) {}
+  Q_INVOKABLE bool allowed() const { return web.on; }
+  Q_INVOKABLE void get(const QString &url, QJSValue done) {
+    auto job = web.get(url);
+    auto tell = [me = QPointer<WebBridge>(this), j = std::weak_ptr(job), done]() mutable {
+      auto job = j.lock();
+      auto js = me ? qjsEngine(me.data()) : nullptr;
+      if (job && js)
+        done.call({job->status, job->reason, job->type, QString::fromUtf8(job->data), js->toScriptValue(job->data)});
+      if (me && job)
+        me->jobs.removeOne(job);
+    };
+    if (job->done)
+      QTimer::singleShot(0, this, tell);
+    else
+      job->then = tell;
+    jobs << job;
+  }
+
+private:
+  Web &web;
+  QList<Web::Job> jobs;
+};
 
 JsExtensions::JsExtensions(VM &v) : vm(v) { clear(); }
 JsExtensions::~JsExtensions() {
@@ -70,6 +113,7 @@ void JsExtensions::clear() {
   QMutexLocker l(&engineLock);
   js = std::make_unique<QJSEngine>();
   js->installExtensions(QJSEngine::ConsoleExtension);
+  js->globalObject().setProperty("__web", js->newQObject(new WebBridge(vm.web)));
   js->evaluate(prelude);
 }
 QJSValue JsExtensions::invoke(const QJSValue &fn, const QJSValue &self,
@@ -256,3 +300,4 @@ Value JsExtensions::call(Ctx &ctx, const ExtCall &call, Value *args) {
   }
   return fromJs(r);
 }
+#include "extensions.moc"

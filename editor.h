@@ -142,6 +142,8 @@ private:
   bool discard();
   bool save(bool ask);
   void warn(const QString &title, const QString &text);
+  void askAboutWeb(const QString &site); // without a site: about downloads as such
+  QStringList webQuestions;
   void markModified(bool on = true);
   void restorePoints();
   void writeRestorePoint();

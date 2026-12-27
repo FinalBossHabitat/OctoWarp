@@ -1157,7 +1157,7 @@ void Editor::declareExtensions() {
   static const QHash<QString, QString> pages{
       {"lmsTempVars2", "Lily/TempVariables2.js"}, {"stretch", "stretch.js"}, {"truefantommath", "true-fantom/math.js"},
       {"lmsclonesplus", "Lily/ClonesPlus.js"}, {"text", "lab/text.js"}, {"xeltallivclipblend", "Xeltalliv/clippingblending.js"},
-      {"skyhigh173JSON", "Skyhigh173/json.js"}, {"localstorage", "local-storage.js"}, {"files", "files.js"}};
+      {"skyhigh173JSON", "Skyhigh173/json.js"}, {"localstorage", "local-storage.js"}, {"files", "files.js"}, {"fetch", "fetch.js"}};
   static const QSet<QString> builtIn{"pen", "music", "text2speech", "makeymakey", "tw"};
   QSet<QString> used;
   for (auto &t : project.targets)
@@ -1212,7 +1212,7 @@ void Editor::extensionLibrary() {
   add("text2speech", T("Text to Speech"), "record", "#0fbd8c");
   add("makeymakey", T("Makey Makey"), "extension", "#e0453a");
   add("tw", T("TurboWarp Blocks"), "turbo", "#ff4c4c");
-  for (auto id : {"text", "xeltallivclipblend", "spritevfx", "SPtintOnly", "skyhigh173JSON", "localstorage", "files", "AssetsManager"})
+  for (auto id : {"text", "xeltallivclipblend", "spritevfx", "SPtintOnly", "skyhigh173JSON", "localstorage", "files", "fetch", "textloader", "AssetsManager"})
     if (auto c = findCategory(id))
       add(id, T(c->name), "extension", c->primary);
   add("", T("Custom Extension"), "file", "#5b6ee1");
@@ -1251,7 +1251,7 @@ void Editor::loadProjectExtensions() {
       continue;
     }
     if (headless || QMessageBox::question(this, T("Load custom extension?"),
-                                          QString("This project contains the custom extension \"%1\". It runs without access to your files or the network. Load it?")
+                                          T("This project contains the custom extension \"%1\". It cannot see your files, and it reaches the web only when you allow it. Load it?")
                                               .arg(it.key())) != QMessageBox::Yes)
       continue;
     try {
@@ -1312,6 +1312,55 @@ void Editor::writeConfig() {
     project.targets[0]["comments"] = all;
   });
 }
+void Editor::askAboutWeb(const QString &site) {
+  // One question at a time, and never while a block is still running.
+  webQuestions << site;
+  if (webQuestions.size() > 1)
+    return;
+  QTimer::singleShot(0, this, [this] {
+    while (!webQuestions.isEmpty()) {
+      auto site = webQuestions.first();
+      Modal m(this, T("Web downloads"), {460, 0});
+      auto text = new QLabel;
+      text->setWordWrap(true);
+      text->setTextFormat(Qt::PlainText);
+      text->setText(site.isEmpty() ? T("This project wants to load files from the web. Web downloads are turned off.\n\nIf you turn them on, OctoWarp still asks before it contacts a site. You can turn them off again in Advanced Settings.")
+                                   : T("This project wants to download files from this site:"));
+      m.body->addWidget(text);
+      if (!site.isEmpty()) {
+        auto name = new QLabel(site);
+        name->setTextFormat(Qt::PlainText);
+        name->setObjectName("section");
+        name->setWordWrap(true);
+        m.body->addWidget(name);
+        auto note = new QLabel(T("The site sees your internet address and the file addresses the project asks for. Your answer counts until another project is opened.") +
+                               (site.startsWith("https:") ? QString() : "\n\n" + T("The connection is not encrypted.")));
+        note->setWordWrap(true);
+        note->setObjectName("hint");
+        m.body->addWidget(note);
+      }
+      auto row = new QHBoxLayout;
+      row->addStretch();
+      auto no = new QPushButton(site.isEmpty() ? T("Not now") : T("Don't allow"));
+      auto yes = new QPushButton(site.isEmpty() ? T("Turn on") : T("Allow"));
+      no->setDefault(true);
+      connect(no, &QPushButton::clicked, &m, &QDialog::reject);
+      connect(yes, &QPushButton::clicked, &m, &QDialog::accept);
+      row->addWidget(no);
+      row->addWidget(yes);
+      m.body->addLayout(row);
+      bool allowed = m.exec() == QDialog::Accepted;
+      webQuestions.removeFirst();
+      if (!site.isEmpty())
+        vm.web.answer(site, allowed);
+      else {
+        if (allowed && !headless)
+          settings.setValue("webDownloads", true);
+        vm.web.answerOn(allowed);
+      }
+    }
+  });
+}
 void Editor::advancedDialog() {
   Modal m(this, T("Advanced Settings"), {520, 0});
   auto section = [&](const QString &s) {
@@ -1346,6 +1395,8 @@ void Editor::advancedDialog() {
   auto smoothBox = check(T("Interpolation"), o.interpolate, T("Makes movement look smoother without changing project speed."));
   auto hq = check(T("High Quality Pen"), o.hqPen, T("Draws pen lines at the resolution of the screen."));
   auto warp = check(T("Warp Timer"), o.warpTimer, T("Stops long loops in blocks that run without screen refresh from freezing the editor."));
+  section(T("Web"));
+  auto web = check(T("Web downloads"), vm.web.on, T("Lets projects load files from the web. OctoWarp asks before it contacts a site."));
   section(T("Remove Limits"));
   auto clones = check(T("Infinite Clones"), o.infiniteClones, T("Removes the limit of 300 clones."));
   auto fence = check(T("Remove Fencing"), o.removeFencing, T("Lets sprites move fully off the stage."));
@@ -1367,6 +1418,11 @@ void Editor::advancedDialog() {
   o.interpolate = smoothBox->isChecked();
   o.hqPen = hq->isChecked();
   o.warpTimer = warp->isChecked();
+  if (web->isChecked() != vm.web.on) {
+    vm.web.answerOn(web->isChecked());
+    if (!headless)
+      settings.setValue("webDownloads", vm.web.on);
+  }
   o.infiniteClones = clones->isChecked();
   o.removeFencing = fence->isChecked();
   o.removeLimits = misc->isChecked();
