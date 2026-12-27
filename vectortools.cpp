@@ -997,7 +997,7 @@ static const Korean texts{
     {"Turn text into shapes", "글자를 도형으로"},
     {"Brush shape", "붓 모양"},
     {"Round brush", "둥근 붓"},
-    {"Ribbon", "리본"},
+    {"Ribbon", "리본"}, {"Shape brush", "도형 브러시"}, {"Draw an outline: it becomes a clean, filled shape", "윤곽을 그리면 깔끔하게 채워진 도형이 됩니다"},
     {"Circles", "원"},
     {"Squares", "사각형"},
     {"Stars", "별"},

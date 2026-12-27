@@ -92,7 +92,7 @@ private:
   Qt::PenJoinStyle join = Qt::RoundJoin;
   Qt::PenCapStyle cap = Qt::RoundCap;
   bool hollow = false; // bitmap shapes without a filling
-  QString nib = "round"; // box, ribbon, circle, square, star, heart
+  QString nib = "round"; // box, ribbon, shape, circle, square, star, heart
   bool squareEraser = false;
   QSettings settings{"OctoWarp", "OctoWarp"};
 };
@@ -161,6 +161,7 @@ private:
   QPair<int, bool> lineEnd(QPointF at) const;
   QPointF endPoint(QPair<int, bool> end) const;
   bool trailCloses(QPointF at) const;
+  QPointF straight(QPointF at); // where a stroke goes while Shift is held
   void addLine(QPointF at); // drawn with the outline pen
   bool addPoint(QPointF at);
   bool pressPoint(QPointF pos); // on a point or one of its handles
@@ -193,6 +194,8 @@ private:
   VecDoc before;
   QRectF startBox;
   QVector<QPointF> trail;
+  QPointF lockAt, lockAlong; // Shift keeps the brush and the eraser on this line
+  bool locked = false;
   QPair<int, bool> continued{-1, false}; // the line that the outline pen continues, and whether from its first point
   QImage beforeImage;
   bool shift = false, changed = false, fitting = false, converting = false;
