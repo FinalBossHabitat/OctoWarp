@@ -11,7 +11,8 @@ printf '[Paths]\nPrefix=..\nPlugins=plugins\n' > "$app/usr/bin/qt.conf"
 # Plugins are loaded by name at run time, so no tool can find them by itself.
 for item in platforms/libqxcb.so platforms/libqoffscreen.so 'platforms/libqwayland*.so' \
   platformthemes/libqxdgdesktopportal.so 'platforminputcontexts/*.so' 'xcbglintegrations/*.so' \
-  'imageformats/*.so' 'iconengines/*.so' 'tls/*.so' 'wayland-*/*.so'; do
+  'imageformats/*.so' 'iconengines/*.so' 'tls/*.so' \
+  'wayland-*-client/*.so' 'wayland-shell-integration/*.so'; do
   for file in "$from"/$item; do
     [ -e "$file" ] || continue
     folder=$to/$(basename "$(dirname "$file")")
@@ -27,8 +28,8 @@ ls "$to"/platforms/libqwayland*.so "$to"/wayland-shell-integration/*.so > /dev/n
 set --  "$1" "$2" $(for folder in "$to"/*/; do echo "--deploy-deps-only=$folder"; done)
 binary=$1/octowarp out=$2
 shift 2
-# Qt opens OpenSSL by name as well.
-for name in libssl.so.3 libcrypto.so.3; do
+# Qt opens OpenSSL by name as well. libOpenGL is missing on some systems that do have OpenGL.
+for name in libssl.so.3 libcrypto.so.3 libOpenGL.so.0; do
   set -- "$@" --library "$(ldconfig -p | sed -n "s/.*$name .*x86-64.* => //p" | head -n 1)"
 done
 LDAI_OUTPUT=$out OUTPUT=$out "${LINUXDEPLOY:-linuxdeploy}" --appdir "$app" --executable "$binary" \

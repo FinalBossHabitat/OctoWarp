@@ -50,19 +50,30 @@ jobs:
           name: OctoWarp-Linux
           path: OctoWarp-Linux-x86_64.AppImage
 
-  # On another system without Qt, so that a missing library is noticed.
+  # On other systems without Qt, so that a missing library is noticed.
   appimage-test:
     needs: appimage
     runs-on: ubuntu-latest
-    container: fedora:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: fedora:latest
+            setup: >-
+              dnf -y install python3 google-noto-sans-fonts fontconfig freetype harfbuzz fribidi alsa-lib
+              mesa-libGL mesa-libEGL mesa-libgbm mesa-dri-drivers libX11 libX11-xcb libxcb libSM libICE libwayland-client libwayland-egl
+              xorg-x11-server-Xvfb xauth weston
+          - image: ubuntu:24.04
+            setup: >-
+              apt-get update && apt-get install -y --no-install-recommends python3 fonts-noto-core fontconfig libfreetype6 libharfbuzz0b libfribidi0
+              libasound2t64 libgl1 libegl1 libgbm1 libgl1-mesa-dri libx11-6 libx11-xcb1 libxcb1 libsm6 libice6 libwayland-client0 libwayland-egl1
+              xvfb xauth weston
+    container: ${{ matrix.image }}
     env:
       APPIMAGE_EXTRACT_AND_RUN: 1
       SDL_AUDIODRIVER: dummy
     steps:
-      - run: >-
-          dnf -y install python3 google-noto-sans-fonts fontconfig freetype harfbuzz fribidi
-          mesa-libGL mesa-libEGL mesa-dri-drivers libX11 libX11-xcb libxcb libwayland-client libwayland-egl
-          xorg-x11-server-Xvfb xauth weston
+      - run: ${{ matrix.setup }}
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
@@ -76,7 +87,7 @@ jobs:
         run: |
           export XDG_RUNTIME_DIR=$(mktemp -d)
           weston --backend=headless --socket=octo --idle-time=0 &
-          for i in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/octo" ] && break; sleep .2; done
+          for i in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/octo" ] && break; sleep .2; done
           WAYLAND_DISPLAY=octo QT_QPA_PLATFORM=wayland python3 test.py ./OctoWarp-Linux-x86_64.AppImage
 
   windows:
