@@ -1257,7 +1257,7 @@ static QByteArray clipsToMasks(const QByteArray &svg) {
     text += ids.contains(m.captured(1)) ? " mask=\"url(#" + m.captured(1) + ")\"" : QString();
     last = m.capturedEnd();
   }
-  return (text + QStringView(out).mid(last)).toUtf8();
+  return (text + out.mid(last)).toUtf8();
 }
 QByteArray readySvg(const QByteArray &svg) {
   if (svg.contains("<clipPath"))
