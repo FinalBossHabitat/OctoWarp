@@ -16,13 +16,10 @@ SoundEditor::SoundEditor(Mixer &m, QWidget *parent) : QWidget(parent), mixer(m) 
   none->addLayout(ways);
   none->addStretch();
   ways->addStretch();
-  for (auto [glyph, label, what] : {std::tuple{"upload", "Upload Sound", &SoundEditor::uploadWanted},
-                                    std::tuple{"record", "Record", &SoundEditor::recordWanted}}) {
-    auto b = new QPushButton(T(label));
-    b->setIcon(icon(glyph));
-    connect(b, &QPushButton::clicked, this, what);
-    ways->addWidget(b);
-  }
+  auto add = new QPushButton(T("Upload Sound"));
+  add->setIcon(icon("upload"));
+  connect(add, &QPushButton::clicked, this, &SoundEditor::uploadWanted);
+  ways->addWidget(add);
   ways->addStretch();
   outer->addWidget(empty, 1);
   content = new QWidget;
@@ -143,24 +140,6 @@ SoundEditor::SoundEditor(Mixer &m, QWidget *parent) : QWidget(parent), mixer(m) 
   fit.setHeightForWidth(true);
   effects->setSizePolicy(fit);
   lower->addWidget(effects, 1);
-  auto speed = [this](double f) {
-    return [f](std::vector<float> &d, int ch, int) {
-      auto n = qint64(d.size()) / ch;
-      auto m = qMax<qint64>(1, qint64(n / f));
-      std::vector<float> out(m * ch);
-      for (qint64 i = 0; i < m; ++i) {
-        double at = i * f;
-        auto k = qMin(n - 1, qint64(at));
-        auto k2 = qMin(n - 1, k + 1);
-        float t = float(at - double(k));
-        for (int c = 0; c < ch; ++c)
-          out[i * ch + c] = d[k * ch + c] * (1 - t) + d[k2 * ch + c] * t;
-      }
-      d = std::move(out);
-    };
-  };
-  tool(controls, "faster", T("Faster"), [=, this] { apply(T("Faster"), speed(1.25)); });
-  tool(controls, "slower", T("Slower"), [=, this] { apply(T("Slower"), speed(.8)); });
   auto gain = [](float g) {
     return [g](std::vector<float> &d, int, int) {
       for (auto &v : d)
@@ -169,39 +148,6 @@ SoundEditor::SoundEditor(Mixer &m, QWidget *parent) : QWidget(parent), mixer(m) 
   };
   tool(controls, "louder", T("Louder"), [=, this] { apply(T("Louder"), gain(1.25f)); });
   tool(controls, "softer", T("Softer"), [=, this] { apply(T("Softer"), gain(.75f)); });
-  tool(controls, "mute", T("Mute"), [=, this] { apply(T("Mute"), gain(0)); });
-  auto fade = [](bool in) {
-    return [in](std::vector<float> &d, int, int) {
-      for (size_t i = 0; i < d.size(); ++i) {
-        float f = float(i) / float(d.size());
-        d[i] *= in ? f : 1 - f;
-      }
-    };
-  };
-  tool(controls, "fadein", T("Fade in"), [=, this] { apply(T("Fade in"), fade(true)); });
-  tool(controls, "fadeout", T("Fade out"), [=, this] { apply(T("Fade out"), fade(false)); });
-  tool(controls, "reverse", T("Reverse"), [this] {
-    apply(T("Reverse"), [](std::vector<float> &d, int ch, int) {
-      auto n = d.size() / ch;
-      for (size_t i = 0; i < n / 2; ++i)
-        for (int c = 0; c < ch; ++c)
-          std::swap(d[i * ch + c], d[(n - 1 - i) * ch + c]);
-    });
-  });
-  tool(controls, "robot", T("Robot"), [this] {
-    apply(T("Robot"), [](std::vector<float> &d, int ch, int rate) {
-      for (size_t i = 0; i < d.size(); ++i)
-        d[i] *= float(std::sin(2 * M_PI * 50 * double(i / ch) / rate)) * 1.3f;
-    });
-  });
-  tool(controls, "echo", T("Echo"), [this] {
-    apply(T("Echo"), [](std::vector<float> &d, int ch, int rate) {
-      auto step = size_t(rate / 5) * ch;
-      d.resize(d.size() + step * 3, 0);
-      for (size_t i = step; i < d.size(); ++i)
-        d[i] = qBound(-1.f, d[i] + d[i - step] * .45f, 1.f);
-    });
-  });
   info = new QLabel;
   info->setObjectName("hint");
   l->addWidget(info);
@@ -396,81 +342,4 @@ bool SoundEditor::eventFilter(QObject *o, QEvent *e) {
     return true;
   }
   return false;
-}
-
-RecordDialog::RecordDialog(Recorder &mic, Mixer &mixer, QWidget *parent)
-    : Modal(parent, T("Record Sound"), {420, 0}) {
-  auto level = new QProgressBar;
-  level->setRange(0, 100);
-  level->setTextVisible(false);
-  level->setFixedHeight(14);
-  level->setStyleSheet("QProgressBar{border-radius:7px;background:" + theme().input.name() +
-                       ";}QProgressBar::chunk{border-radius:7px;background:" + theme().accent.name() + ";}");
-  auto note = new QLabel(T("Press Record when you are ready."));
-  note->setAlignment(Qt::AlignCenter);
-  body->addWidget(note);
-  body->addWidget(level);
-  auto row = new QHBoxLayout;
-  body->addLayout(row);
-  auto record = new QPushButton(T("Record"));
-  record->setObjectName("primary");
-  auto listen = new QPushButton(T("Play"));
-  auto save = new QPushButton(T("Save"));
-  listen->setEnabled(false);
-  save->setEnabled(false);
-  row->addWidget(record);
-  row->addWidget(listen);
-  row->addWidget(save);
-  auto timer = new QTimer(this);
-  timer->setInterval(40);
-  auto wasActive = std::make_shared<bool>(mic.active());
-  connect(timer, &QTimer::timeout, this, [=, &mic] {
-    mic.poll();
-    level->setValue(int(mic.level));
-    if (mic.clip)
-      note->setText(QString(T("Recording: %1 s")).arg(mic.clip->seconds(), 0, 'f', 1));
-  });
-  connect(record, &QPushButton::clicked, this, [=, this, &mic] {
-    if (timer->isActive()) {
-      timer->stop();
-      mic.keep = false;
-      auto c = mic.stop();
-      if (*wasActive)
-        mic.start();
-      // Trim silence from both ends.
-      auto trimmed = std::make_shared<Clip>(*c);
-      auto &d = trimmed->data;
-      auto loud = [](float v) { return std::fabs(v) > .008f; };
-      auto a = std::find_if(d.begin(), d.end(), loud);
-      auto b = std::find_if(d.rbegin(), d.rend(), loud).base();
-      if (a < b)
-        d = std::vector<float>(a, b);
-      result = trimmed;
-      record->setText(T("Record again"));
-      listen->setEnabled(true);
-      save->setEnabled(true);
-      note->setText(QString(T("%1 seconds recorded")).arg(trimmed->seconds(), 0, 'f', 1));
-      return;
-    }
-    mic.stop();
-    mic.keep = true;
-    if (!mic.start()) {
-      mic.keep = false;
-      note->setText(T("No microphone is available."));
-      return;
-    }
-    record->setText(T("Stop"));
-    timer->start();
-  });
-  connect(listen, &QPushButton::clicked, this, [=, this, &mixer] { mixer.play(result, this); });
-  connect(save, &QPushButton::clicked, this, &QDialog::accept);
-  connect(this, &QDialog::finished, this, [=, this, &mic, &mixer] {
-    mixer.stopOwner(this);
-    if (timer->isActive()) {
-      mic.keep = false;
-      mic.stop();
-      if (*wasActive)
-        mic.start();
-    }
-  });
 }

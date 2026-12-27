@@ -907,14 +907,24 @@ static QPixmap svgTile(const QByteArray &svg, QSize size) {
   pm.fill(Qt::transparent);
   QPainter p(&pm);
   p.setRenderHint(QPainter::Antialiasing);
-  QSvgRenderer r(svg);
-  auto s = r.viewBoxF().size();
-  s.scale(pm.size(), Qt::KeepAspectRatio);
-  r.render(&p, QRectF(QPointF(pm.width() - s.width(), pm.height() - s.height()) / 2, s));
+  SvgArt::load(svg).render(p, pm.rect());
   p.end();
   pm.setDevicePixelRatio(2);
   return pm;
 }
+// Photos know which way is up; the picture itself is often stored lying down.
+static QImage readPicture(const QByteArray &data, bool *turned = nullptr) {
+  QBuffer in;
+  in.setData(data);
+  in.open(QIODevice::ReadOnly);
+  QImageReader r(&in);
+  r.setAllocationLimit(1024);
+  r.setAutoTransform(true);
+  if (turned)
+    *turned = r.transformation() != QImageIOHandler::TransformationNone;
+  return r.read();
+}
+static const char *pictureFiles = "Images (*.svg *.png *.jpg *.jpeg *.webp *.bmp *.gif)";
 void Editor::uploadSprite() {
   for (auto &p : QFileDialog::getOpenFileNames(this, T("Upload Sprite"), {}, T("Sprites and images (*.sprite3 *.svg *.png *.jpg *.jpeg *.bmp *.gif)"))) {
     if (p.endsWith(".sprite3", Qt::CaseInsensitive)) {
@@ -929,7 +939,7 @@ void Editor::uploadSprite() {
   }
 }
 void Editor::uploadCostume(bool backdrop) {
-  auto paths = QFileDialog::getOpenFileNames(this, backdrop ? T("Upload Backdrop") : T("Upload Costume"), {}, T("Images (*.svg *.png *.jpg *.jpeg *.bmp *.gif)"));
+  auto paths = QFileDialog::getOpenFileNames(this, backdrop ? T("Upload Backdrop") : T("Upload Costume"), {}, T(pictureFiles));
   if (backdrop && !paths.isEmpty())
     selectTarget(project.uids[0]);
   for (auto &p : paths)
@@ -952,11 +962,11 @@ bool Editor::importFile(const QString &path) {
     if (ext == "sprite3")
       addSprite(project.importSprite(data));
     else if (ext == "svg") {
-      if (!QSvgRenderer(data).isValid())
+      if (!QSvgRenderer(readySvg(data)).isValid())
         throw QString(T("This is not a valid SVG image."));
       addCostume(makeCostume(*project.assets, base, data, "svg"));
-    } else if (QStringList{"png", "jpg", "jpeg", "bmp", "gif"}.contains(ext)) {
-      auto img = QImage::fromData(data);
+    } else if (QStringList{"png", "jpg", "jpeg", "bmp", "gif", "webp"}.contains(ext)) {
+      auto img = readPicture(data);
       if (img.isNull())
         throw QString(T("This image could not be read."));
       // Bitmaps are stored at two pixels per unit and fit the stage.
@@ -997,10 +1007,147 @@ Obj Editor::soundOf(const QString &name, const Clip &clip) {
         return makeSound(*project.assets, name, data, "mp3", back->rate, int(back->frames()));
   return makeSound(*project.assets, name, encodeWav(clip), "wav", clip.rate, int(clip.frames()));
 }
-void Editor::record() {
-  RecordDialog d(vm.mic, vm.mixer, this);
-  if (d.exec() == QDialog::Accepted && d.result)
-    addSound(soundOf("recording1", *d.result));
+void Editor::uploadHd(bool backdrop) {
+  auto paths = QFileDialog::getOpenFileNames(this, T("HD Upload"), {}, T("Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)"));
+  if (backdrop && !paths.isEmpty())
+    selectTarget(project.uids[0]);
+  for (auto &p : paths)
+    addPicture(p);
+}
+// Keeps every pixel of the file by placing it in a vector costume.
+void Editor::addPicture(const QString &path) {
+  try {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+      throw f.errorString();
+    if (f.size() > 64 * 1024 * 1024)
+      throw QString(T("The file is too large."));
+    auto data = f.readAll();
+    bool turned = false;
+    auto img = readPicture(data, &turned);
+    if (img.isNull())
+      throw QString(T("This image could not be read."));
+    auto type = QMimeDatabase().mimeTypeForData(data).name();
+    if (turned || !QStringList{"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"}.contains(type)) {
+      bool photo = type == "image/jpeg";
+      data.clear();
+      QBuffer out(&data);
+      out.open(QIODevice::WriteOnly);
+      img.save(&out, photo ? "JPEG" : "PNG", photo ? 95 : -1);
+      type = photo ? "image/jpeg" : "image/png";
+    }
+    QSizeF size = img.size(), stage(vm.opt.width, vm.opt.height);
+    auto fitting = addonValue("better-img-uploads", "fitting").toString();
+    if (fitting != "original")
+      size.scale(stage, fitting == "fill" ? Qt::KeepAspectRatioByExpanding : Qt::KeepAspectRatio);
+    auto svg = QString("<svg version=\"1.1\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 %1 %2\" "
+                       "width=\"%1\" height=\"%2\"><g><image width=\"%1\" height=\"%2\" xlink:href=\"data:%3;base64,")
+                   .arg(size.width()).arg(size.height()).arg(type).toUtf8() +
+               data.toBase64() + "\"/></g></svg>";
+    addCostume(makeCostume(*project.assets, QFileInfo(path).completeBaseName(), svg, "svg", size.width() / 2, size.height() / 2));
+  } catch (QString error) {
+    warn(T("Could not add %1").arg(QFileInfo(path).fileName()), error);
+  }
+}
+
+// ---------------------------------------------------------------- fonts
+
+// Fonts are stored in the project the way TurboWarp does it, so every costume
+// and everyone who opens the project can use them.
+bool Editor::addFont(const QString &path) {
+  try {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+      throw f.errorString();
+    if (f.size() > 64 * 1024 * 1024)
+      throw QString(T("The file is too large."));
+    auto data = f.readAll();
+    int id = QFontDatabase::addApplicationFontFromData(data);
+    auto family = QFontDatabase::applicationFontFamilies(id).value(0);
+    if (family.isEmpty())
+      throw QString(T("This font could not be read."));
+    vm.fonts << id;
+    auto list = project.root["customFonts"].toArray();
+    static const QRegularExpression odd("[^\\w \\-]", QRegularExpression::UseUnicodePropertiesOption);
+    auto name = QString(family).remove(odd).trimmed();
+    if (name.isEmpty())
+      name = "Font";
+    auto ext = QFileInfo(path).suffix().toLower();
+    auto key = project.assets->put(data, ext) + "." + ext;
+    QStringList names{"Sans Serif", "Serif", "Handwriting", "Marker", "Curly", "Pixel", "Scratch"};
+    for (auto v : list) {
+      auto o = v.toObject();
+      if (o["md5ext"] == key) {
+        paint->useFont(o["family"].toString());
+        return true;
+      }
+      names << o["family"].toString();
+    }
+    auto wanted = name;
+    for (int n = 2; names.contains(name, Qt::CaseInsensitive); ++n)
+      name = wanted + " " + QString::number(n);
+    if (name != family)
+      QFont::insertSubstitutions(name, {family});
+    list << Obj{{"system", false}, {"family", name}, {"fallback", "Sans Serif"}, {"md5ext", key}};
+    project.root["customFonts"] = list;
+    markModified();
+    paint->useFont(name);
+    return true;
+  } catch (QString error) {
+    warn(T("Could not add %1").arg(QFileInfo(path).fileName()), error);
+    return false;
+  }
+}
+void Editor::uploadFonts() {
+  for (auto &p : QFileDialog::getOpenFileNames(this, T("Upload font..."), {}, T("Fonts (*.ttf *.otf *.woff *.woff2)")))
+    addFont(p);
+}
+void Editor::manageFonts() {
+  Modal m(this, T("Fonts in this project"), {460, 0});
+  auto note = new QLabel(T("These fonts are saved inside the project file and can be used in every costume."));
+  note->setWordWrap(true);
+  note->setObjectName("hint");
+  m.body->addWidget(note);
+  auto list = new QListWidget;
+  list->setMinimumHeight(220);
+  list->setStyleSheet("QListWidget::item{padding:6px;}");
+  m.body->addWidget(list);
+  auto fill = [&] {
+    list->clear();
+    for (auto v : project.root["customFonts"].toArray()) {
+      auto name = v.toObject()["family"].toString();
+      auto i = new QListWidgetItem(name + "    가나다 Abc 123", list);
+      VecItem probe;
+      probe.family = name;
+      auto f = probe.font();
+      f.setPixelSize(18);
+      i->setFont(f);
+    }
+  };
+  fill();
+  auto row = new QHBoxLayout;
+  auto add = new QPushButton(T("Upload font...")), drop = new QPushButton(T("Remove"));
+  connect(add, &QPushButton::clicked, &m, [&] {
+    uploadFonts();
+    fill();
+  });
+  connect(drop, &QPushButton::clicked, &m, [&] {
+    int i = list->currentRow();
+    auto all = project.root["customFonts"].toArray();
+    if (i < 0 || i >= all.size())
+      return;
+    all.removeAt(i);
+    project.root["customFonts"] = all;
+    markModified();
+    paint->listFonts();
+    fill();
+  });
+  row->addWidget(add);
+  row->addWidget(drop);
+  row->addStretch();
+  m.body->addLayout(row);
+  m.buttons()->button(QDialogButtonBox::Cancel)->hide();
+  m.exec();
 }
 
 // ---------------------------------------------------------------- backpack
@@ -1242,31 +1389,141 @@ void Editor::loadExtensionFile() {
     warn(T("Could not load the extension"), error);
   }
 }
-void Editor::loadProjectExtensions() {
-  auto urls = project.root["extensionURLs"].toObject();
-  QStringList remote;
-  for (auto it = urls.begin(); it != urls.end(); ++it) {
-    if (isNative(it.key()))
-      continue;
-    auto url = it->toString();
-    if (!url.startsWith("data:")) {
-      remote << it.key();
-      continue;
+// The addresses that blocks of the project name.
+static QMap<QString, QStringList> sitesIn(const Project &project) {
+  static const QRegularExpression link("https?://[^\\s\"'<>\\\\\\])},]+", QRegularExpression::CaseInsensitiveOption);
+  static const QSet<QString> loaders{"textloader", "fetch", "https", "http", "skins", "looksplus", "assets", "AssetsManager", "assetsmanager", "TextLoader"};
+  QMap<QString, QStringList> out;
+  bool loads = false;
+  std::function<void(const QJsonValue &)> scan = [&](const QJsonValue &v) {
+    if (v.isString()) {
+      auto s = v.toString();
+      if (s.size() < 100000 && s.contains("://"))
+        for (auto it = link.globalMatch(s); it.hasNext();) {
+          auto address = it.next().captured();
+          if (QUrl url(address); !url.host().isEmpty())
+            if (auto &list = out[Web::siteOf(url)]; !list.contains(address) && list.size() < 6)
+              list << address;
+        }
+    } else if (v.isArray())
+      for (auto x : v.toArray())
+        scan(x);
+  };
+  for (auto &t : project.targets) {
+    for (auto v : t["blocks"].toObject()) {
+      auto b = v.toObject();
+      auto kind = b["opcode"].toString().section('_', 0, 0);
+      loads |= loaders.contains(kind) || kind.contains("fetch", Qt::CaseInsensitive) || kind.contains("skin", Qt::CaseInsensitive) || kind.contains("asset", Qt::CaseInsensitive);
+      for (auto in : b["inputs"].toObject())
+        scan(in);
     }
-    if (headless || QMessageBox::question(this, T("Load custom extension?"),
-                                          T("This project contains the custom extension \"%1\". It cannot see your files, and it reaches the web only when you allow it. Load it?")
-                                              .arg(it.key())) != QMessageBox::Yes)
-      continue;
+    for (auto v : t["variables"].toObject())
+      scan(v);
+  }
+  return loads ? out : QMap<QString, QStringList>();
+}
+// Everything a project needs permission for is asked at once, as it opens.
+void Editor::loadProjectExtensions() {
+  struct Custom {
+    QString id, url;
+    bool remote;
+    QCheckBox *box = nullptr;
+  };
+  QVector<Custom> customs;
+  auto urls = project.root["extensionURLs"].toObject();
+  for (auto it = urls.begin(); it != urls.end(); ++it)
+    if (!isNative(it.key()))
+      customs << Custom{it.key(), it->toString(), !it->toString().startsWith("data:")};
+  bool unsandboxed = false;
+  if (!headless) {
+    auto sites = sitesIn(project);
+    if (customs.isEmpty() && sites.isEmpty())
+      return;
+    Modal m(this, T("Project permissions"), {520, 0});
+    auto text = [&](const QString &s, const char *kind) {
+      auto l = new QLabel(s);
+      l->setTextFormat(Qt::PlainText);
+      l->setWordWrap(true);
+      l->setObjectName(kind);
+      m.body->addWidget(l);
+    };
+    auto check = [&](const QString &s, bool on, const QString &tip) {
+      auto c = new QCheckBox(QString(s).replace('&', "&&"));
+      c->setChecked(on);
+      c->setToolTip(tip);
+      m.body->addWidget(c);
+      return c;
+    };
+    text(T("This project asks for the following. Only allow it if you trust the project."), "");
+    QVector<QPair<QString, QCheckBox *>> links;
+    if (!sites.isEmpty()) {
+      text(T("Load files from these sites"), "section");
+      for (auto it = sites.begin(); it != sites.end(); ++it)
+        links << qMakePair(it.key(), check(it.key(), true, it->join('\n')));
+      text(T("A site sees your internet address and the file addresses the project asks for."), "hint");
+    }
+    QCheckBox *free = nullptr;
+    if (!customs.isEmpty()) {
+      text(T("Run custom extensions"), "section");
+      for (auto &c : customs)
+        c.box = check(c.remote ? T("%1 (from %2)").arg(c.id, QUrl(c.url).host()) : T("%1 (inside the project)").arg(c.id), true, c.remote ? c.url : QString());
+      free = check(T("Run without sandbox"), false, {});
+      text(T("Extensions that need full access to TurboWarp only partly work here. They cannot see your files either way."), "hint");
+    }
+    auto row = new QHBoxLayout;
+    row->addStretch();
+    auto no = new QPushButton(T("Don't allow")), yes = new QPushButton(T("Allow selected"));
+    yes->setObjectName("primary");
+    connect(no, &QPushButton::clicked, &m, &QDialog::reject);
+    connect(yes, &QPushButton::clicked, &m, &QDialog::accept);
+    row->addWidget(no);
+    row->addWidget(yes);
+    m.body->addLayout(row);
+    bool allowed = m.exec() == QDialog::Accepted;
+    unsandboxed = allowed && free && free->isChecked();
+    bool web = false;
+    for (auto &[site, box] : links)
+      web |= allowed && box->isChecked();
+    for (auto &c : customs)
+      web |= allowed && c.remote && c.box->isChecked();
+    if (web && !vm.web.on) {
+      settings.setValue("webDownloads", true);
+      vm.web.answerOn(true);
+    }
+    for (auto &[site, box] : links)
+      vm.web.answer(site, allowed && box->isChecked());
+    customs.removeIf([&](const Custom &c) { return !allowed || !c.box->isChecked(); });
+    for (auto &c : customs)
+      if (c.remote)
+        vm.web.answer(Web::siteOf(QUrl(c.url)), true);
+  }
+  extensions.setUnsandboxed(unsandboxed);
+  for (auto &c : customs) {
     try {
-      auto body = url.section(',', 1).toLatin1();
-      extensions.load(QString::fromUtf8(url.section(',', 0, 0).endsWith(";base64") ? QByteArray::fromBase64(QByteArray::fromPercentEncoding(body))
-                                                                                   : QByteArray::fromPercentEncoding(body)));
+      QString source;
+      if (c.remote) {
+        if (headless)
+          throw QString("OctoWarp does not download extensions in this mode.");
+        QGuiApplication::setOverrideCursor(Qt::WaitCursor);
+        auto job = vm.web.get(c.url, 2);
+        QElapsedTimer waited;
+        waited.start();
+        while (!job->done && waited.elapsed() < 30000)
+          QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents | QEventLoop::WaitForMoreEvents, 50);
+        QGuiApplication::restoreOverrideCursor();
+        if (!job->ok())
+          throw QString(T("The file could not be downloaded."));
+        source = QString::fromUtf8(job->data);
+      } else {
+        auto body = c.url.section(',', 1).toLatin1();
+        source = QString::fromUtf8(c.url.section(',', 0, 0).endsWith(";base64") ? QByteArray::fromBase64(QByteArray::fromPercentEncoding(body))
+                                                                                : QByteArray::fromPercentEncoding(body));
+      }
+      extensions.load(source);
     } catch (QString error) {
-      warn(T("Could not load %1").arg(it.key()), error);
+      warn(T("Could not load %1").arg(c.id), error);
     }
   }
-  if (!remote.isEmpty())
-    warn(T("Extensions not loaded"), "OctoWarp does not download extensions. Blocks from these will not run:\n" + remote.join(", "));
 }
 
 // ---------------------------------------------------------------- settings
@@ -1523,3 +1780,34 @@ void Editor::directionPopup() {
   f->move(dirEdit->mapToGlobal(QPoint(dirEdit->width() - f->width(), dirEdit->height() + 6)));
   f->show();
 }
+
+static const Korean texts{
+    {"HD Upload", "고화질로 업로드"},
+    {"Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)", "그림 (*.png *.jpg *.jpeg *.webp *.bmp *.gif)"},
+    {"Images (*.svg *.png *.jpg *.jpeg *.webp *.bmp *.gif)", "그림 (*.svg *.png *.jpg *.jpeg *.webp *.bmp *.gif)"},
+    {"Fonts (*.ttf *.otf *.woff *.woff2)", "글꼴 (*.ttf *.otf *.woff *.woff2)"},
+    {"This font could not be read.", "이 글꼴을 읽을 수 없습니다."},
+    {"Fonts in this project", "이 프로젝트의 글꼴"},
+    {"These fonts are saved inside the project file and can be used in every costume.", "이 글꼴들은 프로젝트 파일 안에 저장되고 모든 모양에서 함께 쓸 수 있습니다."},
+    {"Project permissions", "프로젝트 권한"},
+    {"This project asks for the following. Only allow it if you trust the project.", "이 프로젝트가 아래 항목을 요청합니다. 믿을 수 있는 프로젝트일 때만 허용하세요."},
+    {"Load files from these sites", "이 사이트에서 파일 가져오기"},
+    {"A site sees your internet address and the file addresses the project asks for.", "사이트에는 내 인터넷 주소와 프로젝트가 요청한 파일 주소가 보입니다."},
+    {"Run custom extensions", "사용자 지정 확장 기능 실행"},
+    {"%1 (from %2)", "%1 (%2에서 내려받음)"},
+    {"%1 (inside the project)", "%1 (프로젝트에 들어 있음)"},
+    {"Run without sandbox", "샌드박스 없이 실행"},
+    {"Extensions that need full access to TurboWarp only partly work here. They cannot see your files either way.", "터보워프 내부 기능을 직접 쓰는 확장은 여기서 일부만 작동합니다. 어느 쪽이든 내 파일은 볼 수 없습니다."},
+    {"Allow selected", "선택한 항목 허용"},
+    {"The file could not be downloaded.", "파일을 내려받을 수 없습니다."},
+    {"Press a key", "원하는 키를 누르세요"},
+    {"Now: %1", "지금: %1"},
+    {"Any key", "아무 키"},
+    {"Red", "빨강"},
+    {"Green", "초록"},
+    {"Blue", "파랑"},
+    {"Hue", "색조"},
+    {"Lightness", "명도"},
+    {"Opacity", "불투명도"},
+    {"No color", "색 없음"},
+};

@@ -2,7 +2,7 @@
 #include "audio.h"
 #include "ui.h"
 
-// Waveform editor with trimming, effects and recording.
+// Waveform editor with trimming and volume.
 class SoundEditor : public QWidget {
   Q_OBJECT
 public:
@@ -15,7 +15,6 @@ signals:
   void edited(ClipP clip, QString label);
   void renamed(QString name);
   void uploadWanted();
-  void recordWanted();
 
 protected:
   bool eventFilter(QObject *o, QEvent *e) override;
@@ -42,11 +41,4 @@ private:
   double from = 0, to = 0, anchor = 0; // selection, 0..1
   int voice = 0;
   QTimer ticker;
-};
-
-class RecordDialog : public Modal {
-  Q_OBJECT
-public:
-  RecordDialog(Recorder &mic, Mixer &mixer, QWidget *parent);
-  ClipP result;
 };

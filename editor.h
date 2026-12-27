@@ -173,7 +173,11 @@ private:
   void uploadSound();
   bool importFile(const QString &path);
   void paintNew(bool backdrop);
-  void record();
+  void uploadHd(bool backdrop);
+  void addPicture(const QString &path);
+  bool addFont(const QString &path);
+  void uploadFonts();
+  void manageFonts();
   Obj soundOf(const QString &name, const Clip &clip); // as MP3 or WAV
   int choose(const QString &title, const QVector<TileList::Tile> &tiles);
 
@@ -208,6 +212,7 @@ private:
   bool fullscreen = false, backpackOpen = false;
   Arr backpack;
   QHash<QString, QPixmap> thumbs;
+  QHash<int, std::pair<Obj, qsizetype>> counted; // blocks of every target
   QString paintSignature, soundSignature;
   QHash<int, int> soundIndex, costumeIndex;
   QTimer clock, smooth, autosave;

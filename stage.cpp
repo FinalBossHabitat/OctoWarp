@@ -546,8 +546,8 @@ void StageView::wheelEvent(QWheelEvent *e) {
     auto by = e->angleDelta();
     if (e->modifiers() & Qt::ShiftModifier && !by.x())
       by = by.transposed();
-    m->scroll = qMax(0, m->scroll - by.y() / 3);
-    m->scrollX = qMax(0, m->scrollX - by.x() / 3);
+    m->scroll = qMax(0, m->scroll - by.y() * 3 / 4);
+    m->scrollX = qMax(0, m->scrollX - by.x() * 3 / 4);
     update();
     return;
   }

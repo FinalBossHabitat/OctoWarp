@@ -40,7 +40,7 @@ const QVector<AddonInfo> &addonList() {
       {"bitmap-copy", "Copy images", "Copied bitmap selections can be pasted in other programs.", {}},
       {"disable-paste-offset", "Paste in place", "Pastes shapes exactly where they were copied.", {}},
       {"vector-tools", "Vector tools", "Adds a menu of drawing tools to the costume editor: optimizing, resizing, recoloring, tapered lines and more.", {}},
-      {"mp3-sounds", "Save edited sounds as MP3", "Edited and recorded sounds take less space. Turn this off to keep them as WAV.", {}},
+      {"mp3-sounds", "Save edited sounds as MP3", "Edited sounds take less space. Turn this off to keep them as WAV.", {}},
   };
   return list;
 }
@@ -147,7 +147,7 @@ static const Korean texts{
     {"Tinted", "색 입히기"},
     {"Adds a menu of drawing tools to the costume editor: optimizing, resizing, recoloring, tapered lines and more.", "모양 편집기에 최적화, 크기 조절, 색 조절, 선 굵기 등의 도구 메뉴를 추가합니다."},
     {"Save edited sounds as MP3", "편집한 소리를 MP3로 저장"},
-    {"Edited and recorded sounds take less space. Turn this off to keep them as WAV.", "편집하거나 녹음한 소리의 용량을 줄입니다. 끄면 WAV로 저장합니다."},
+    {"Edited sounds take less space. Turn this off to keep them as WAV.", "편집한 소리의 용량을 줄입니다. 끄면 WAV로 저장합니다."},
 };
 
 static QJsonObject defaults() {

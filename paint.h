@@ -20,11 +20,14 @@ public:
   void setCostume(const QString &name, const QByteArray &data, bool vector,
                   QPointF center, double resolution, bool fit = true);
   void clearCostume();
+  void listFonts();
+  void useFont(const QString &name); // for the selected text and what comes next
   std::function<QColor(QPoint)> sampler;
   std::function<QVector<Ghost>()> ghosts;
   std::function<QStringList()> fonts; // of the project
 
 signals:
+  void fontsWanted(bool upload);
   void toolWanted(QString name); // a tool that works on many costumes
   void edited(QByteArray data, QString format, QPointF center, int resolution);
   void renamed(QString name);
@@ -69,17 +72,17 @@ private:
   };
   QVector<Option> options;
   QWidget *optionRow = nullptr, *side = nullptr;
+  QString lastFamily = "Sans Serif";
   QColor fill2 = QColor("#ffffff"), stroke2 = QColor("#ffffff");
   QComboBox *fillKind = nullptr, *strokeKind = nullptr, *family = nullptr; // kinds: solid, across, down, radial
   QPushButton *fill2Button = nullptr, *stroke2Button = nullptr;
   QSpinBox *smooth = nullptr, *corner = nullptr, *sides = nullptr, *spoke = nullptr;
-  QToolButton *bold = nullptr, *italic = nullptr, *shapeButton = nullptr;
+  QToolButton *bold = nullptr, *italic = nullptr;
   QVector<QToolButton *> aligns, joins, caps;
   int align = 0;
   Qt::PenJoinStyle join = Qt::RoundJoin;
   Qt::PenCapStyle cap = Qt::RoundCap;
   bool hollow = false; // bitmap shapes without a filling
-  QString shapeName = "heart";
   QString nib = "round"; // box, ribbon, circle, square, star, heart
   bool squareEraser = false;
   QSettings settings{"OctoWarp", "OctoWarp"};
@@ -90,6 +93,7 @@ class PaintCanvas : public QWidget {
 public:
   explicit PaintCanvas(PaintEditor *editor);
   void load(const QByteArray &data, bool vector, QPointF center, double resolution);
+  void forget() { selected.clear(); nodes.clear(); hover = -1; }
   void fitView() { fitting = true; update(); }
   void setTool(const QString &t);
   void applyFill();
@@ -127,6 +131,8 @@ protected:
   void wheelEvent(QWheelEvent *e) override;
   void keyPressEvent(QKeyEvent *e) override;
   void mouseDoubleClickEvent(QMouseEvent *e) override;
+  void leaveEvent(QEvent *) override;
+  bool eventFilter(QObject *o, QEvent *e) override;
 
 private:
   static constexpr double res = 2; // bitmap pixels per stage unit
@@ -144,6 +150,9 @@ private:
   QPainterPath penPath(bool closed, bool hover) const;
   void finishPen(bool closed);
   bool addPoint(QPointF at);
+  bool pressPoint(QPointF pos); // on a point or one of its handles
+  void movePoints(QPointF by, bool alone);
+  void setHover(QPointF pos);
   QPointF toPixel(QPointF doc) const { return doc * res + QPointF(480, 360); }
   void floodFill(QPoint at);
   void dropFloating();
@@ -160,8 +169,11 @@ private:
   double zoom = 1;
   QPointF pan;
   int mode = 0; // drag state
-  enum { None, Marquee, Move, Scale, Rotate, Draw, Node, Pan, FloatMove, PenDrag };
-  int handle = -1, node = -1;
+  enum { None, Marquee, Move, Scale, Rotate, Draw, Node, Lever, Pan, FloatMove, PenDrag };
+  int handle = -1, hover = -1;
+  QSet<QPair<int, int>> nodes;     // chosen points: item and number of the point
+  QPair<int, int> held{-1, -1};    // the point being dragged, or whose handle is
+  bool wasChosen = false;
   QPointF start, last;
   VecDoc before;
   QRectF startBox;
@@ -174,8 +186,9 @@ private:
   QRectF marquee;
   QVector<PaintEditor::Ghost> ghosts;
   QVector<QLineF> guides;
-  QPointer<QLineEdit> entry;
-  std::function<void()> finishEntry;
+  QPointer<QTextEdit> entry;
+  int editing = -1; // the text that is being typed
+  std::function<void()> finishEntry, restyleEntry;
   static QVector<VecItem> clipItems;
   static QImage clipImage;
 };

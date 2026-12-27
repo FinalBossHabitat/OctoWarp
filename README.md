@@ -25,8 +25,9 @@ Every push builds a Windows version on GitHub. Download `OctoWarp-Windows` from 
 - **Core blocks beyond Scratch:** temporary variables (Variables), stretch (Looks), extra maths (Operators) and Clones+ (Control). They save under the names the TurboWarp extensions use, with the addresses TurboWarp loads them from.
 - **Tables:** rows and columns of values with their own blocks, stage monitors, a grid editor, loops over rows and columns, column maths, and CSV and JSON import and export.
 - **Running:** the core Scratch blocks plus Pen, Music, Text to Speech, Makey Makey and the TurboWarp blocks. Clones, monitors, turbo mode, pause, custom frame rate, interpolation, custom stage size and removable limits.
-- **Costumes:** draw or upload. Vector and bitmap editing, a pen, polygons and stars, ready-made shapes, arrows, gradients, smoothing, combining shapes, text styles, snapping and onion skinning. The buttons beside the canvas optimize, resize and recolor costumes, change fonts, set line widths and blend modes, and turn lines and text into shapes.
-- **Sounds:** record or upload, trim and add effects. Opens WAV, MP3, OGG and FLAC. New and edited sounds are saved as MP3.
+- **Costumes:** draw or upload. Vector and bitmap editing, HD upload that keeps every pixel, a pen, polygons and stars, point-by-point reshaping, gradients, smoothing, combining shapes, text styles, snapping and onion skinning. The buttons beside the canvas optimize, resize and recolor costumes, change fonts, set line widths and blend modes, and turn lines and text into shapes.
+- **Colors and fonts:** pick colors as HSB, RGB, OKHSL or hex, with opacity. Uploaded fonts are saved in the project and shared by all costumes.
+- **Sounds:** upload, trim and change the volume. Opens WAV, MP3, OGG and FLAC. New and edited sounds are saved as MP3.
 - **Stage:** drag the divider next to it to change its size.
 - **Addons:** on or off in the Addons window. The defaults come from `addons.json`, a TurboWarp addon settings file, and other settings files can be imported.
 - **Languages:** English and Korean.
@@ -40,8 +41,7 @@ Every push builds a Windows version on GitHub. Download `OctoWarp-Windows` from 
 - Tables exist only in OctoWarp. TurboWarp and Scratch cannot open a project that uses table blocks. A table holds up to 200,000 cells.
 - Scratch 2 files (`.sb2`) are not opened.
 - Video sensing, Translate and the hardware extensions other than Makey Makey are missing. Their blocks are kept in the file.
-- Other extensions that need unsandboxed access do not work.
-- The hue, saturation, color and luminosity blend modes are missing.
+- Other extensions that need unsandboxed access only partly work. "Run without sandbox" lets them load, but the inner parts of TurboWarp are not there.
 - There is no sprite, costume, backdrop or sound library.
 - Cloud variables stay on this computer.
 - There is no packager.

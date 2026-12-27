@@ -13,6 +13,9 @@ public:
   ~JsExtensions() override;
   // Returns the extension's id; throws a QString on failure.
   QString load(const QString &source);
+  // Tells extensions that they are not in a sandbox. They still run in the
+  // engine above; this lets those load that would refuse to.
+  void setUnsandboxed(bool on);
   bool has(const QString &op) const override { return methods.contains(op); }
   Value call(Ctx &ctx, const ExtCall &call, Value *args) override;
   void clear();

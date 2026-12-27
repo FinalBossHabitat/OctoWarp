@@ -7,6 +7,8 @@ struct DataItem {
   bool global = false;
 };
 
+QString keyName(QKeyEvent *e); // as the key blocks call it
+
 // Palette and script area in one widget, so blocks can be dragged across.
 class Workspace : public QWidget {
   Q_OBJECT
@@ -88,7 +90,7 @@ private:
     QRectF highlight; // for inputs
     Shape shape = Shape::Reporter;
   };
-  void rebuild();
+  void rebuild(bool everything = false);
   void buildPalette();
   void addBlock(const QString &op, const QString &category, double &y,
                 Obj custom = {}, const DataItem *data = nullptr);
@@ -108,6 +110,7 @@ private:
   void editText(const QString &block, const ViewItem &item, QRectF screen,
                 double scale);
   void pickMenu(const QString &block, const ViewItem &item, QRectF screen);
+  void pickKey(const QString &block, const ViewItem &item, QRectF screen);
   void setLiteral(const QString &block, const QString &name, const QString &value,
                   const QString &id = {}, bool live = false);
   void setField(const QString &block, const ViewItem &item, const QString &value,
@@ -139,6 +142,8 @@ private:
   QVector<const Category *> visibleCategories() const;
 
   Obj blocks, comments;
+  Obj built;           // the blocks that `scripts` shows
+  bool saving = false; // the change being stored was made here
   int uid = 0;
   bool stage = false, grid = true;
   QVector<DataItem> data;

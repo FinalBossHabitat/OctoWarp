@@ -6,6 +6,7 @@
 #include "value.h"
 #include "web.h"
 #include <QPainter>
+#include "vector.h"
 #include <QtSvg/QSvgRenderer>
 #include <functional>
 #include <unordered_map>
@@ -23,7 +24,7 @@ struct Costume {
   double resolution = 1;
   bool vector = false, loaded = false;
   QImage bitmap;
-  std::shared_ptr<QSvgRenderer> svg;
+  std::shared_ptr<SvgArt> svg;
   QRectF box;
   QSizeF size;
   QHash<int, QImage> levels;
@@ -429,6 +430,7 @@ private:
   void resetLooks(Target &t);
   void animateLooks();
   double lastTick = 0;
+  friend class Editor; // adds fonts to the ones of the project
   QVector<int> fonts;
 
   std::unordered_map<int, SpriteP> sprites;

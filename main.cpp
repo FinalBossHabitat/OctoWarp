@@ -91,7 +91,18 @@ static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
   return 0;
 }
 int main(int argc, char **argv) {
+#ifdef Q_OS_LINUX
+  // Files are picked in the desktop's own window, as in other apps.
+  bool portal = !qEnvironmentVariableIsSet("QT_QPA_PLATFORMTHEME");
+  if (portal)
+    qputenv("QT_QPA_PLATFORMTHEME", "xdgdesktopportal");
+#endif
   QApplication app(argc, argv);
+#ifdef Q_OS_LINUX
+  if (portal)
+    qunsetenv("QT_QPA_PLATFORMTHEME");
+#endif
+  app.setWheelScrollLines(8);
   app.setApplicationName("OctoWarp");
   app.setStyle("Fusion");
   app.setWindowIcon(icon("logo", {}, 64));

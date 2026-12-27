@@ -357,6 +357,7 @@ void Editor::load(Project p, const QString &name) {
   readConfig();
   loadProjectExtensions();
   vm.load(project);
+  paint->listFonts();
   current = project.uids.value(project.uids.size() > 1 ? 1 : 0);
   for (int i = 1; i < project.targets.size(); ++i)
     if (project.targets[i]["visible"].toBool(true)) {
@@ -846,6 +847,7 @@ QWidget *Editor::buildLeft() {
   page(costumes, addArt, "sprite", paint);
   addArt->addChoice("brush", T("Paint"), [this] { paintNew(false); });
   addArt->addChoice("upload", T("Upload"), [this] { uploadCostume(false); });
+  addArt->addChoice("hdupload", T("HD Upload"), [this] { uploadHd(false); });
   connect(paint, &PaintEditor::edited, this, [this](const QByteArray &data, const QString &format, QPointF center, int res) {
     int i = costumes->selected;
     edit(T("Edit costume"), current, [&] {
@@ -859,6 +861,13 @@ QWidget *Editor::buildLeft() {
     });
   });
   paint->ghosts = [this] { return ghosts(); };
+  paint->fonts = [this] {
+    QStringList names;
+    for (auto v : project.root["customFonts"].toArray())
+      names << v.toObject()["family"].toString();
+    return names;
+  };
+  connect(paint, &PaintEditor::fontsWanted, this, [this](bool upload) { upload ? uploadFonts() : manageFonts(); });
   connect(paint, &PaintEditor::toolWanted, this, &Editor::costumeTool);
   connect(paint, &PaintEditor::undoRequested, this, &Editor::undo);
   connect(paint, &PaintEditor::redoRequested, this, &Editor::redo);
@@ -866,9 +875,7 @@ QWidget *Editor::buildLeft() {
   sound = new SoundEditor(vm.mixer);
   page(sounds, addSound, "addsound", sound);
   addSound->addChoice("upload", T("Upload Sound"), [this] { uploadSound(); });
-  addSound->addChoice("record", T("Record"), [this] { record(); });
   connect(sound, &SoundEditor::uploadWanted, this, [this] { uploadSound(); });
-  connect(sound, &SoundEditor::recordWanted, this, [this] { record(); });
   connect(sound, &SoundEditor::renamed, this, [this](const QString &n) { renameAsset("sounds", sounds->selected, n); });
   connect(sound, &SoundEditor::edited, this, [this](ClipP clip, const QString &label) {
     if (!clip)
@@ -1274,6 +1281,7 @@ QWidget *Editor::buildRight() {
   auto addBack = new AddButton("backdrop", side);
   addBack->addChoice("brush", T("Paint"), [this] { paintNew(true); });
   addBack->addChoice("upload", T("Upload Backdrop"), [this] { uploadCostume(true); });
+  addBack->addChoice("hdupload", T("HD Upload"), [this] { uploadHd(true); });
   row->addWidget(side);
   // The event filter keeps both in their corners.
   addOne->setProperty("corner", true);
@@ -1342,9 +1350,16 @@ void Editor::refresh() {
   refreshVariables(true);
   if (addonOn("block-count")) {
     qsizetype n = 0;
-    for (auto &t : project.targets)
-      for (auto v : t["blocks"].toObject())
-        n += !v.toObject()["shadow"].toBool();
+    for (int i = 0; i < project.targets.size(); ++i) {
+      auto &known = counted[project.uids[i]];
+      if (auto all = project.targets[i].value("blocks").toObject(); all != known.first) {
+        qsizetype k = 0;
+        for (auto v : std::as_const(all))
+          k += !v[u"shadow"].toBool();
+        known = {all, k};
+      }
+      n += known.second;
+    }
     blockLabel->setText(T("%1 blocks").arg(QLocale().toString(n)));
   }
   stage->refresh();
@@ -1390,12 +1405,7 @@ QPixmap Editor::thumb(const Obj &c, QSize size) {
       return QRectF(QPointF(out.width() - s.width(), out.height() - s.height()) / 2, s);
     };
     if (c["dataFormat"] == "svg") {
-      QSvgRenderer svg(data);
-      auto box = svg.isValid() ? svgBox(data, svg) : QRectF();
-      if (!box.isEmpty()) {
-        svg.setViewBox(box);
-        svg.render(&p, fit(box.size()));
-      }
+      SvgArt::load(data).render(p, out.rect());
     } else if (auto img = QImage::fromData(data); !img.isNull())
       p.drawImage(fit(img.size()), img);
   } catch (QString) {
@@ -1425,7 +1435,7 @@ void Editor::refreshAssets() {
       auto art = thumb(c, {80, 56});
       try {
         auto data = project.assets->get(assetKey(c));
-        s = c["dataFormat"] == "svg" ? svgBox(data, QSvgRenderer(data)).size()
+        s = c["dataFormat"] == "svg" ? svgBox(data, QSvgRenderer(readySvg(data))).size()
                                      : QSizeF(QImage::fromData(data).size()) / qMax(1, c["bitmapResolution"].toInt(1));
       } catch (QString) {
       }
@@ -1562,7 +1572,7 @@ void Editor::selectTarget(int uid) {
 
 // ---------------------------------------------------------------- input
 
-static QString keyName(QKeyEvent *e) {
+QString keyName(QKeyEvent *e) {
   static const QHash<int, QString> names = {
       {Qt::Key_Space, "space"},      {Qt::Key_Left, "left arrow"},   {Qt::Key_Right, "right arrow"},
       {Qt::Key_Up, "up arrow"},      {Qt::Key_Down, "down arrow"},   {Qt::Key_Return, "enter"},

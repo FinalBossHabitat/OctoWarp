@@ -141,6 +141,9 @@ Value JsExtensions::fromJs(const QJSValue &v) {
     return QString();
   return v.toString();
 }
+void JsExtensions::setUnsandboxed(bool on) {
+  js->globalObject().property("Scratch").property("extensions").setProperty("unsandboxed", on);
+}
 QString JsExtensions::load(const QString &source) {
   if (!guard) {
     guard = QThread::create([this] {

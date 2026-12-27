@@ -1,6 +1,7 @@
 #include "project.h"
 #include <QBuffer>
 #include <QImageReader>
+#include "vector.h"
 #include <QSvgRenderer>
 
 // Artwork of the starting project.
@@ -335,6 +336,9 @@ QSet<QString> Project::refs() const {
     for (auto part : {"costumes", "sounds"})
       for (auto v : t[QLatin1String(part)].toArray())
         keys << assetKey(v.toObject());
+  for (auto v : root.value("customFonts").toArray())
+    if (auto f = v.toObject(); !f["system"].toBool())
+      keys << f["md5ext"].toString();
   return keys;
 }
 QByteArray Project::json() const {
@@ -426,7 +430,7 @@ Obj makeCostume(Assets &assets, QString name, const QByteArray &data,
   if (cx < 0) {
     QSizeF size;
     if (format == "svg") {
-      QSvgRenderer svg(data);
+      QSvgRenderer svg(readySvg(data));
       auto box = svg.viewBoxF();
       size = box.size();
       cx = box.x();

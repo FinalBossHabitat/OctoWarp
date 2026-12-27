@@ -127,18 +127,17 @@ static QPainterPath simplerPath(const QPainterPath &in, double tolerance) {
 static QImage portrait(const QByteArray &svg, QPointF center, QSizeF half, double scale) {
   QImage img(QSize(int(std::ceil(half.width() * 2 * scale)), int(std::ceil(half.height() * 2 * scale))), QImage::Format_ARGB32_Premultiplied);
   img.fill(Qt::transparent);
-  QSvgRenderer r(svg);
-  auto box = svgBox(svg, r);
-  r.setViewBox(box);
+  auto r = SvgArt::load(svg);
+  auto box = r.box;
   QPainter p(&img);
   p.setRenderHint(QPainter::Antialiasing);
   p.scale(scale, scale);
   p.translate(half.width() - center.x() + box.x(), half.height() - center.y() + box.y());
-  r.render(&p, QRectF(QPointF(), box.size()));
+  r.render(p, QRectF(QPointF(), box.size()));
   return img;
 }
 static bool looksSame(const QByteArray &a, QPointF ca, const QByteArray &b, QPointF cb) {
-  QSvgRenderer r(a);
+  QSvgRenderer r(readySvg(a));
   auto box = svgBox(a, r);
   QPointF corner = box.topLeft() - ca, far = box.bottomRight() - ca;
   QSizeF half(qMax(std::fabs(corner.x()), std::fabs(far.x())) + 2, qMax(std::fabs(corner.y()), std::fabs(far.y())) + 2);
@@ -404,61 +403,6 @@ QPainterPath squareSweep(const QVector<QPointF> &trail, double width) {
   }
   return out;
 }
-const QVector<QPair<QString, QStringList>> &shapeGroups() {
-  static const QVector<QPair<QString, QStringList>> groups = {
-      {"Basic", {"triangle", "right", "diamond", "hexagon", "octagon", "trapezoid", "slanted", "half", "quarter", "ring", "pill"}},
-      {"Symbols", {"heart", "star", "sparkle", "plus", "cross", "check", "bolt", "moon", "drop", "chevron", "both", "burst"}},
-      {"Objects", {"cloud", "flower", "leaf", "house", "crown", "gear", "flag", "key", "tree"}},
-      {"Speech", {"talk", "round", "think", "shout"}},
-      {"Block shapes", {"stack", "hat", "reporter", "boolean", "cblock", "cap"}}};
-  return groups;
-}
-QPainterPath shapeArt(const QString &name) {
-  static const QHash<QString, QString> art = {
-      {"triangle", "M50 0L100 87H0Z"},
-      {"right", "M0 0L100 100H0Z"},
-      {"diamond", "M50 0L100 50L50 100L0 50Z"},
-      {"hexagon", "M25 0H75L100 43L75 86H25L0 43Z"},
-      {"octagon", "M29 0H71L100 29V71L71 100H29L0 71V29Z"},
-      {"trapezoid", "M25 0H75L100 60H0Z"},
-      {"slanted", "M25 0H100L75 60H0Z"},
-      {"half", "M0 50A50 50 0 0 1 100 50Z"},
-      {"quarter", "M0 100V0A100 100 0 0 1 100 100Z"},
-      {"ring", "M50 0A50 50 0 1 1 50 100A50 50 0 1 1 50 0ZM50 25A25 25 0 1 0 50 75A25 25 0 1 0 50 25Z"},
-      {"pill", "M25 0H75A25 25 0 0 1 75 50H25A25 25 0 0 1 25 0Z"},
-      {"heart", "M50 90C20 66 0 48 0 26C0 10 12 0 26 0C37 0 46 6 50 16C54 6 63 0 74 0C88 0 100 10 100 26C100 48 80 66 50 90Z"},
-      {"star", "M50 0L62 36H100L69 58L81 95L50 72L19 95L31 58L0 36H38Z"},
-      {"sparkle", "M50 0C54 34 66 46 100 50C66 54 54 66 50 100C46 66 34 54 0 50C34 46 46 34 50 0Z"},
-      {"plus", "M34 0H66V34H100V66H66V100H34V66H0V34H34Z"},
-      {"cross", "M20 0L50 30L80 0L100 20L70 50L100 80L80 100L50 70L20 100L0 80L30 50L0 20Z"},
-      {"check", "M0 44L16 28L38 50L84 0L100 15L39 80Z"},
-      {"bolt", "M55 0L5 58H40L28 100L82 38H46L66 0Z"},
-      {"moon", "M64 0A50 50 0 1 0 100 74A42 42 0 0 1 64 0Z"},
-      {"drop", "M40 0C54 24 80 46 80 68A40 38 0 0 1 0 68C0 46 26 24 40 0Z"},
-      {"chevron", "M0 0H36L72 50L36 100H0L36 50Z"},
-      {"both", "M0 30L30 0V18H70V0L100 30L70 60V42H30V60Z"},
-      {"burst", "M50 0L60 21L79 9L78 32L100 35L85 52L98 71L76 71L74 94L55 81L40 100L33 78L11 83L18 61L0 48L20 38L13 16L36 22Z"},
-      {"cloud", "M24 60A20 20 0 0 1 20 21A26 26 0 0 1 68 13A24 24 0 0 1 80 60Z"},
-      {"flower", "M35 28A18 18 0 1 1 65 28A18 18 0 1 1 78 56A18 18 0 1 1 50 76A18 18 0 1 1 22 56A18 18 0 1 1 35 28Z"},
-      {"leaf", "M0 100C0 40 30 0 100 0C100 70 60 100 14 92L6 100Z"},
-      {"house", "M50 0L100 45H88V95H60V62H40V95H12V45H0Z"},
-      {"crown", "M0 12L25 38L50 0L75 38L100 12L90 80H10Z"},
-      {"gear", "M42 0H58L61 14L72 19L84 11L95 23L87 35L92 46L100 48V60L90 63L86 73L92 86L81 95L69 88L59 92L56 100H43L40 91L29 87L17 94L6 82L13 70L9 60L0 57V43L10 40L14 29L7 17L18 7L30 14L39 10ZM50 32A18 18 0 1 0 50 68A18 18 0 1 0 50 32Z"},
-      {"flag", "M0 0H8V6C30 -6 50 18 80 6V54C50 66 30 42 8 54V100H0Z"},
-      {"key", "M25 0A25 25 0 0 1 49 18H100V32H92V46H80V32H49A25 25 0 1 1 25 0ZM22 16A9 9 0 1 0 22 34A9 9 0 1 0 22 16Z"},
-      {"tree", "M40 0L64 30H54L74 58H62L80 86H47V100H33V86H0L18 58H6L26 30H16Z"},
-      {"talk", "M10 0H90A10 10 0 0 1 100 10V56A10 10 0 0 1 90 66H44L22 86V66H10A10 10 0 0 1 0 56V10A10 10 0 0 1 10 0Z"},
-      {"round", "M50 0A50 34 0 1 1 42 67L18 86L22 62A50 34 0 0 1 50 0Z"},
-      {"think", "M24 60A20 20 0 0 1 20 21A26 26 0 0 1 68 13A24 24 0 0 1 80 60ZM24 66A7 7 0 1 1 24 80A7 7 0 1 1 24 66ZM10 82A4 4 0 1 1 10 90A4 4 0 1 1 10 82Z"},
-      {"shout", "M0 8L22 14L30 0L42 12L58 2L64 14L88 4L84 22L100 30L86 40L98 58L74 56L66 70L52 58L18 88L26 58L4 62L12 42L0 32L12 24Z"},
-      {"stack", "M4 0H12L18 6H30L36 0H116A4 4 0 0 1 120 4V44A4 4 0 0 1 116 48H36L30 54H18L12 48H4A4 4 0 0 1 0 44V4A4 4 0 0 1 4 0Z"},
-      {"hat", "M0 18C24 -6 64 -6 88 18H116A4 4 0 0 1 120 22V62A4 4 0 0 1 116 66H36L30 72H18L12 66H4A4 4 0 0 1 0 62Z"},
-      {"reporter", "M20 0H100A20 20 0 0 1 100 40H20A20 20 0 0 1 20 0Z"},
-      {"boolean", "M20 0H100L120 20L100 40H20L0 20Z"},
-      {"cblock", "M4 0H12L18 6H30L36 0H116A4 4 0 0 1 120 4V36A4 4 0 0 1 116 40H52L46 46H34L28 40H20A4 4 0 0 0 16 44V64A4 4 0 0 0 20 68H116A4 4 0 0 1 120 72V84A4 4 0 0 1 116 88H36L30 94H18L12 88H4A4 4 0 0 1 0 84V4A4 4 0 0 1 4 0Z"},
-      {"cap", "M4 0H12L18 6H30L36 0H116A4 4 0 0 1 120 4V44A4 4 0 0 1 116 48H4A4 4 0 0 1 0 44V4A4 4 0 0 1 4 0Z"}};
-  return parsePathData(art.value(name, art["heart"]));
-}
 void outlineLines(QVector<VecItem> &items, QSet<int> &selected) {
   QVector<VecItem> next;
   QSet<int> now;
@@ -667,11 +611,9 @@ QPixmap picture(const Art &a, QSize size) {
     return QRectF(QPointF((size.width() - s.width()) / 2, (size.height() - s.height()) / 2), s);
   };
   if (a.format == "svg") {
-    QSvgRenderer r(a.data);
-    auto box = svgBox(a.data, r);
-    r.setViewBox(box);
-    if (!box.isEmpty())
-      r.render(&p, fit(box.size()));
+    auto r = SvgArt::load(a.data);
+    if (r.valid && !r.box.isEmpty())
+      r.render(p, fit(r.box.size()));
   } else if (auto img = QImage::fromData(a.data); !img.isNull())
     p.drawImage(fit(img.size()), img);
   return pm;
@@ -850,16 +792,16 @@ QVector<PaintEditor::Ghost> Editor::ghosts() {
         QPointF center(c["rotationCenterX"].toDouble(), c["rotationCenterY"].toDouble());
         PaintEditor::Ghost g;
         if (c["dataFormat"] == "svg") {
-          QSvgRenderer r(data);
-          auto box = svgBox(data, r);
+          auto r = SvgArt::load(data);
+          auto box = r.box;
           auto size = (box.size() * 2).toSize();
           if (size.isEmpty() || size.width() > 4000 || size.height() > 4000)
             continue;
-          r.setViewBox(box);
           g.image = QImage(size, QImage::Format_ARGB32_Premultiplied);
           g.image.fill(Qt::transparent);
           QPainter p(&g.image);
-          r.render(&p, QRectF(QPointF(), QSizeF(size)));
+          p.setRenderHint(QPainter::Antialiasing);
+          r.render(p, QRectF(QPointF(), QSizeF(size)));
         } else {
           double k = qMax(1., c["bitmapResolution"].toDouble(1));
           auto img = QImage::fromData(data);
@@ -922,7 +864,7 @@ void Editor::costumeTool(const QString &what) {
       try {
         auto data = project.assets->get(assetKey(c));
         double k = qMax(1., c["bitmapResolution"].toDouble(1));
-        auto size = c["dataFormat"] == "svg" ? svgBox(data, QSvgRenderer(data)).size() : QSizeF(QImage::fromData(data).size()) / k;
+        auto size = c["dataFormat"] == "svg" ? svgBox(data, QSvgRenderer(readySvg(data))).size() : QSizeF(QImage::fromData(data).size()) / k;
         all = all.united(QRectF(QPointF(-c["rotationCenterX"].toDouble() / k, -c["rotationCenterY"].toDouble() / k), size));
       } catch (const QString &) {
       }
@@ -1028,11 +970,9 @@ void Editor::costumeTool(const QString &what) {
       for (auto &n : used)
         from->addItem(n, n);
       to = new QComboBox;
-      to->setEditable(true);
       to->addItems({"Sans Serif", "Serif", "Handwriting", "Marker", "Curly", "Pixel", "Scratch"});
       for (auto v : project.root["customFonts"].toArray())
         to->addItem(v.toObject()["family"].toString());
-      to->addItems(QFontDatabase::families());
       f->addRow(T("Replace"), from);
       f->addRow(T("With"), to);
       connect(from, &QComboBox::currentIndexChanged, from, changed);

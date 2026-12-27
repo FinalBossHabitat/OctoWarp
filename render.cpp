@@ -13,18 +13,12 @@ void Costume::load(Assets &assets) {
   try {
     auto data = assets.get(key);
     if (vector) {
-      svg = std::make_shared<QSvgRenderer>();
-      svg->setAspectRatioMode(Qt::KeepAspectRatio);
-      if (data.contains("mix-blend-mode") && !data.contains("comp-op")) {
-        static const QRegularExpression css("style=\"([^\"]*mix-blend-mode:\\s*([a-z-]+)[^\"]*)\"");
-        data = QString::fromUtf8(data).replace(css, "comp-op=\"\\2\" style=\"\\1\"").toUtf8();
-      }
-      if (!svg->load(data)) {
+      svg = std::make_shared<SvgArt>(SvgArt::load(data));
+      if (!svg->valid) {
         svg.reset();
         return;
       }
-      box = svgBox(data, *svg);
-      svg->setViewBox(box);
+      box = svg->box;
       size = box.size();
       resolution = 1;
       // Rotation centres are stored in view box coordinates.
@@ -63,7 +57,7 @@ const QImage &Costume::raster(double scale, double &actual) {
     img.fill(Qt::transparent);
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing);
-    svg->render(&p, QRectF(QPointF(), size * actual));
+    svg->render(p, QRectF(QPointF(), size * actual));
   }
   return img;
 }

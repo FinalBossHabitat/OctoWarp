@@ -692,6 +692,31 @@ ViewItem *ScriptView::itemAt(BlockView *b, QPointF local) {
 
 namespace blocks {
 static Obj get(const Obj &all, const QString &id) { return all.value(id).toObject(); }
+QSet<QString> changes(const Obj &a, const Obj &b) {
+  QSet<QString> out;
+  auto i = a.begin(), j = b.begin();
+  while (i != a.end() || j != b.end()) {
+    if (j == b.end()) {
+      out << i.key();
+      ++i;
+    } else if (i == a.end()) {
+      out << j.key();
+      ++j;
+    } else if (auto x = i.key(), y = j.key(); x == y) {
+      if (i.value() != j.value())
+        out << x;
+      ++i;
+      ++j;
+    } else if (x < y) {
+      out << x;
+      ++i;
+    } else {
+      out << y;
+      ++j;
+    }
+  }
+  return out;
+}
 QString top(const Obj &all, QString id) {
   for (int guard = int(all.size()); guard >= 0; --guard) {
     auto b = get(all, id);

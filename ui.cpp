@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "okhsl.h"
 #include "addons.h"
 #include <QSvgRenderer>
 
@@ -174,6 +175,7 @@ void drawIcon(QPainter &p, const QString &name, const QRectF &r, QColor color) {
       {"backdrop", "<path F fill-rule='evenodd' d='M2 5h14v3h3v3h3v11H2zm3 13h14l-4.500-6-3.500 4-2-2zM7 8a1.800 1.800 0 100 3.600A1.800 1.800 0 007 8z'/><path F d='M19 1h2v2.500h2.500v2H21V8h-2V5.500h-2.500v-2H19z'/>"},
       {"addsound", "<path F d='M1 10h4l5.500-5v16L5 16H1z'/><path S d='M13.500 10a5 5 0 010 6M16.500 11v4'/><path F d='M19 1h2v2.500h2.500v2H21V8h-2V5.500h-2.500v-2H19z'/>"},
       {"upload", "<path S stroke-width='2.400' d='M12 16V4M7 9l5-5 5 5M3 15v6h18v-6'/>"},
+      {"hdupload", "<path S stroke-width='2.400' d='M12 11V2M8 5.500L12 2l4 3.500'/><path F d='M2 13h3v3.500h2.500V13h3v10h-3v-3.500H5V23H2zM13 13h4a5 5 0 010 10h-4zM16 15.800v4.400h1a2.200 2.200 0 000-4.400z'/>"},
       {"search", "<circle S cx='10' cy='10' r='6.500' stroke-width='2.400'/><path S stroke-width='2.800' d='M15 15l6 6'/>"},
       {"record", "<path F d='M12 2a3.500 3.500 0 013.500 3.500v6a3.500 3.500 0 01-7 0v-6A3.500 3.500 0 0112 2z'/><path S d='M5 11a7 7 0 0014 0M12 18v4M8 22h8'/>"},
       {"undo", "<path F d='M9 4v4.500c7 0 11 3 12.500 10-3-4-6.500-5.300-12.500-5.300V18l-7-7z'/>"},
@@ -222,6 +224,8 @@ void drawIcon(QPainter &p, const QString &name, const QRectF &r, QColor color) {
       {"italic", "<path F d='M9 2h11v3h-4l-4 14h4v3H4v-3h4l4-14H9z'/>"},
       {"filled", "<path F d='M3 3h18v18H3z'/>"},
       {"outlined", "<path S stroke-width='3' d='M4 4h16v16H4z'/>"},
+      {"eyedropper", "<path F fill-rule='evenodd' d='M15.500 3.500a3.500 3.500 0 015 5L17.500 11.500l1 1-2 2-7-7 2-2 1 1zM8.500 9.500l6 6-7 7H2.500l-1-1V16.500zM8.500 12.300L4 16.800V20h3.200l4.500-4.500z'/>"},
+      {"nocolor", "<path fill='#fff' stroke='#889' stroke-width='1.500' d='M3 3h18v18H3z'/><path stroke='#ff3355' stroke-width='3' d='M5 19L19 5'/>"},
       {"optimize", "<path F d='M13 1L3 14h7l-2 9L20 9h-7z'/>"},
       {"resize", "<path S stroke-width='2' d='M3 11h10v10H3zM13 3h8v8M21 3l-8 8'/>"},
       {"colors", "<path F fill-rule='evenodd' d='M12 2a10 10 0 100 20c2 0 2.500-1.500 1.800-2.800-.700-1.500.200-3.200 2.200-3.200h2.500A3.500 3.500 0 0022 12.500C22 6.500 17.500 2 12 2zM7 8.500a1.600 1.600 0 110 3.200 1.600 1.600 0 010-3.200zm4-4a1.600 1.600 0 110 3.200 1.600 1.600 0 010-3.200zm5 1.500a1.600 1.600 0 110 3.200 1.600 1.600 0 010-3.200z'/>"},
@@ -299,21 +303,27 @@ void drawIcon(QPainter &p, const QString &name, const QRectF &r, QColor color) {
     auto c = color.name();
     auto alpha = QString::number(color.alphaF());
     body.replace("<path F ", "<path fill='" + c + "' ");
-    body.replace("<path S ", "<path fill='none' stroke='" + c + "' stroke-linecap='round' stroke-linejoin='round' ");
+    body.replace("<path S ", "<path fill='none' stroke='" + c + "' ");
     body.replace("<circle F ", "<circle fill='" + c + "' ");
     body.replace("<circle S ", "<circle fill='none' stroke='" + c + "' ");
     body.replace("r='11' F/>", "r='11' fill='" + c + "'/>");
     // Strokes default to two units; explicit widths take precedence.
     svg.reset(new QSvgRenderer(
         ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><g "
-         "stroke-width='2' opacity='" + alpha + "'>" + body + "</g></svg>").toUtf8()));
+         "stroke-width='2' stroke-linecap='round' stroke-linejoin='round' opacity='" + alpha + "'>" + body + "</g></svg>").toUtf8()));
   }
   svg->render(&p, r);
 }
 QIcon icon(const QString &name, QColor color, int size) {
   if (!color.isValid())
     color = current.text;
-  QIcon out;
+  static QHash<QString, QIcon> made;
+  auto key = QString("%1 %2 %3").arg(name).arg(color.rgba()).arg(size);
+  if (made.size() > 1000)
+    made.clear();
+  auto &out = made[key];
+  if (!out.isNull())
+    return out;
   for (auto [mode, c] : {std::pair{QIcon::Normal, color},
                          std::pair{QIcon::Disabled,
                                    QColor(color.red(), color.green(), color.blue(), 90)}}) {
@@ -504,117 +514,275 @@ void AddButton::paintEvent(QPaintEvent *) {
   drawIcon(p, name, QRectF(15, 15, 24, 24), Qt::white);
 }
 
-ColorPicker::ColorPicker(QWidget *parent) : QFrame(parent, Qt::Popup) {
-  setFixedSize(200, 226);
-  setMouseTracking(true);
-  if (addonOn("color-picker")) {
-    setFixedHeight(264);
-    hex = new QLineEdit(this);
-    hex->setGeometry(16, 222, 168, 30);
-    hex->setMaxLength(7);
-    hex->setAccessibleName(T("Hex color"));
-    connect(hex, &QLineEdit::textEdited, this, [this](QString s) {
-      if (!s.startsWith('#'))
-        s.prepend('#');
-      static const QRegularExpression full("^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$");
-      if (!full.match(s).hasMatch())
-        return;
-      QColor c(s);
-      float a;
-      c.getHsvF(&h, &this->s, &v, &a);
-      h = qMax(0.f, h);
-      update();
-      emit picked(c);
-    });
-    connect(hex, &QLineEdit::returnPressed, this, &QWidget::hide);
-  }
+static void checkers(QPainter &p, const QRectF &r) {
+  QPixmap tile(10, 10);
+  tile.fill(Qt::white);
+  QPainter t(&tile);
+  t.fillRect(0, 0, 5, 5, QColor("#c4c9d4"));
+  t.fillRect(5, 5, 5, 5, QColor("#c4c9d4"));
+  t.end();
+  p.drawTiledPixmap(r, tile);
 }
-void ColorPicker::open(QColor c, const QPoint &global, bool allowNone) {
-  float a;
-  c = c.isValid() ? c : QColor("#9966ff");
-  c.getHsvF(&h, &s, &v, &a);
-  h = qMax(0.f, h);
+QPixmap colorSample(QColor c, QSize size, bool none) {
+  QPixmap pm(size * 2);
+  pm.fill(Qt::white);
+  QPainter p(&pm);
+  p.setRenderHint(QPainter::Antialiasing);
+  if (none) {
+    p.setPen(QPen(QColor("#ff3355"), 5));
+    p.drawLine(4, pm.height() - 4, pm.width() - 4, 4);
+  } else {
+    if (c.alpha() < 255)
+      checkers(p, pm.rect());
+    p.fillRect(pm.rect(), c);
+  }
+  p.end();
+  pm.setDevicePixelRatio(2);
+  return pm;
+}
+ColorPicker::ColorPicker(QWidget *parent) : QFrame(parent, Qt::Popup) {
+  setMouseTracking(true);
+  auto group = new QButtonGroup(this);
+  int x = 14;
+  for (int i = 0; i < 3; ++i) {
+    auto b = systems[size_t(i)] = new QToolButton(this);
+    b->setText(QStringList{"HSB", "RGB", "OKHSL"}[i]);
+    b->setCheckable(true);
+    b->setGeometry(x, 12, i == 2 ? 62 : 50, 24);
+    b->setFocusPolicy(Qt::NoFocus);
+    b->setStyleSheet("font-weight:bold;");
+    x += b->width() + 4;
+    group->addButton(b);
+    connect(b, &QToolButton::clicked, this, [this, i] {
+      auto c = color();
+      system = i;
+      QSettings("OctoWarp", "OctoWarp").setValue("colorSystem", i);
+      take(c);
+      update();
+    });
+  }
+  const QString field = "border-radius:4px;padding:0 4px;min-height:20px;font-weight:normal;";
+  for (int i = 0; i < 4; ++i) {
+    auto s = fields[size_t(i)] = new QSpinBox(this);
+    s->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    s->setStyleSheet(field);
+    s->setAlignment(Qt::AlignRight);
+    s->setGeometry(212, 44 + i * 46, 44, 22);
+    connect(s, &QSpinBox::valueChanged, this, [this, i](int n) {
+      (i == 3 ? opacity : value[size_t(i)]) = double(n) / fields[size_t(i)]->maximum();
+      changed();
+    });
+  }
+  hex = new QLineEdit(this);
+  hex->setMaxLength(9);
+  hex->setStyleSheet(field);
+  hex->setAccessibleName(T("Hex color"));
+  hex->setToolTip(T("Hex color"));
+  connect(hex, &QLineEdit::textEdited, this, [this](QString s) {
+    if (!s.startsWith('#'))
+      s.prepend('#');
+    static const QRegularExpression full("^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$");
+    if (!full.match(s).hasMatch())
+      return;
+    // The last two of eight digits are the opacity, as on the web.
+    QColor c(s.left(s.size() == 9 ? 7 : -1));
+    c.setAlphaF(alpha && s.size() == 9 ? float(s.right(2).toInt(nullptr, 16)) / 255 : alpha ? float(opacity) : 1.f);
+    auto text = hex->text();
+    take(c);
+    hex->setText(text);
+    used = true;
+    update();
+    emit picked(color());
+  });
+  connect(hex, &QLineEdit::returnPressed, this, &QWidget::hide);
+  auto button = [this](const QString &art, const QString &tip) {
+    auto b = new QToolButton(this);
+    b->setIconSize({18, 18});
+    b->setIcon(icon(art));
+    b->setToolTip(tip);
+    b->setAccessibleName(tip);
+    b->setFocusPolicy(Qt::NoFocus);
+    return b;
+  };
+  dropper = button("eyedropper", T("Eyedropper"));
+  dropper->setCheckable(true);
+  connect(dropper, &QToolButton::clicked, this, [this] {
+    sampling = dropper->isChecked();
+    update();
+  });
+  clear = button("nocolor", T("No color"));
+  connect(clear, &QToolButton::clicked, this, [this] {
+    emit picked(QColor(0, 0, 0, 0));
+    hide();
+  });
+}
+void ColorPicker::open(QColor c, const QPoint &global, bool allowNone, bool allowAlpha) {
+  QSettings kept("OctoWarp", "OctoWarp");
+  system = qBound(0, kept.value("colorSystem", 0).toInt(), 2);
+  recent = kept.value("recentColors").toStringList().mid(0, 10);
   none = allowNone;
-  sampling = false;
-  showHex();
-  auto area = QGuiApplication::screenAt(global);
+  alpha = allowAlpha;
+  sampling = used = false;
+  c = c.isValid() ? c : QColor("#9966ff");
+  if (!alpha || !c.alpha()) // choosing a colour after "none" should show it
+    c.setAlpha(255);
+  before = c;
+  fields[3]->setVisible(alpha);
+  clear->setVisible(none);
+  dropper->setVisible(bool(sampler));
+  dropper->setChecked(false);
+  hex->setGeometry(56, below() + 12, 86, 24);
+  dropper->setGeometry(150, below() + 11, 28, 28);
+  clear->setGeometry(182, below() + 11, 28, 28);
+  setFixedSize(270, below() + 48 + (recent.isEmpty() ? 4 : 32));
+  value = {0, 1, 1};
+  take(c);
   QPoint at = global;
-  if (area) {
+  if (auto area = QGuiApplication::screenAt(global)) {
     auto r = area->availableGeometry();
-    at.setX(qBound(r.left(), at.x(), r.right() - width()));
-    at.setY(qBound(r.top(), at.y(), r.bottom() - height()));
+    at.setX(qBound(r.left(), at.x(), qMax(r.left(), r.right() - width())));
+    at.setY(qBound(r.top(), at.y(), qMax(r.top(), r.bottom() - height())));
   }
   move(at);
   show();
+}
+QColor ColorPicker::mixed(const std::array<double, 3> &v) const {
+  if (system == Rgb)
+    return QColor::fromRgbF(float(v[0]), float(v[1]), float(v[2]));
+  if (system == Okhsl)
+    return okhsl::toColor(v[0], v[1], v[2]);
+  return QColor::fromHsvF(float(qMin(v[0], .9999)), float(v[1]), float(v[2])).toRgb();
+}
+QColor ColorPicker::color() const {
+  auto c = mixed(value);
+  c.setAlphaF(alpha ? float(opacity) : 1.f);
+  return c;
+}
+void ColorPicker::take(QColor c) {
+  c = c.toRgb();
+  opacity = c.alphaF();
+  // Greys have no hue of their own and keep the one that was set.
+  double hue = system == Rgb ? 0 : value[0];
+  if (system == Rgb)
+    value = {c.redF(), c.greenF(), c.blueF()};
+  else if (system == Okhsl) {
+    auto t = okhsl::fromColor(c, hue);
+    value = {t.a, t.b, t.c};
+  } else {
+    float h, s, v;
+    c.getHsvF(&h, &s, &v);
+    value = {h < 0 ? hue : h, s, v};
+  }
+  show_();
+}
+void ColorPicker::show_() {
+  systems[size_t(system)]->setChecked(true);
+  for (int i = 0; i < 4; ++i) {
+    auto s = fields[size_t(i)];
+    QSignalBlocker quiet(s);
+    s->setRange(0, i == 3 ? 100 : system == Rgb ? 255 : system == Okhsl && !i ? 360 : 100);
+    s->setValue(qRound((i == 3 ? opacity : value[size_t(i)]) * s->maximum()));
+  }
+  auto c = color();
+  auto text = c.name();
+  if (c.alpha() < 255)
+    text += QString("%1").arg(c.alpha(), 2, 16, QChar('0'));
+  if (hex->text().compare(text, Qt::CaseInsensitive))
+    hex->setText(text);
+}
+void ColorPicker::changed() {
+  used = true;
+  show_();
+  update();
+  emit picked(color());
 }
 void ColorPicker::paintEvent(QPaintEvent *) {
   QPainter p(this);
   p.setRenderHint(QPainter::Antialiasing);
   p.fillRect(rect(), current.panel);
   p.setPen(current.border);
+  p.setBrush(Qt::NoBrush);
   p.drawRect(rect().adjusted(0, 0, -1, -1));
-  const QString names[] = {T("Color"), T("Saturation"), T("Brightness")};
-  float values[] = {h, s, v};
+  const QStringList names = QStringList{system == Rgb ? "Red" : system == Okhsl ? "Hue" : "Color", system == Rgb ? "Green" : "Saturation",
+                                        system == Rgb ? "Blue" : system == Okhsl ? "Lightness" : "Brightness", "Opacity"};
   p.setFont(blockFont(12, QFont::Bold));
-  for (int i = 0; i < 3; ++i) {
-    int y = 12 + i * 52;
+  for (int i = 0; i < rows(); ++i) {
+    int y = 46 + i * 46;
     p.setPen(current.text);
-    p.drawText(QRect(16, y, 170, 16), names[i]);
-    p.drawText(QRect(16, y, 168, 16), Qt::AlignRight,
-               QString::number(qRound(values[i] * 100)));
-    QLinearGradient g(16, 0, 184, 0);
-    for (int k = 0; k <= 12; ++k) {
-      float f = float(k) / 12;
-      g.setColorAt(f, i == 0   ? QColor::fromHsvF(qMin(f, .999f), s, v)
-                      : i == 1 ? QColor::fromHsvF(h, f, v)
-                               : QColor::fromHsvF(h, s, f));
+    p.drawText(QRect(16, y, 170, 18), Qt::AlignVCenter, T(names[i]));
+    QLinearGradient g(23, 0, 247, 0);
+    for (int k = 0; k <= 24; ++k) {
+      double f = k / 24.;
+      auto c = mixed(value);
+      if (i == 3)
+        c.setAlphaF(float(f));
+      else {
+        auto v = value;
+        v[size_t(i)] = f;
+        c = mixed(v);
+      }
+      g.setColorAt(f, c);
     }
-    p.setPen(Qt::NoPen);
+    QRectF track(14, y + 23, 242, 16);
+    if (i == 3) {
+      QPainterPath round;
+      round.addRoundedRect(track, 8, 8);
+      p.save();
+      p.setClipPath(round);
+      checkers(p, track);
+      p.restore();
+    }
+    p.setPen(QPen(QColor(128, 128, 128, 90), 1));
     p.setBrush(g);
-    p.drawRoundedRect(QRectF(16, y + 21, 168, 18), 9, 9);
+    p.drawRoundedRect(track, 8, 8);
+    double at = 23 + (i == 3 ? opacity : value[size_t(i)]) * 224;
     p.setBrush(Qt::white);
-    p.setPen(QPen(QColor(0, 0, 0, 60), 1));
-    p.drawEllipse(QPointF(25 + values[i] * 150, y + 30), 11, 11);
+    p.setPen(QPen(QColor(0, 0, 0, 90), 1));
+    p.drawEllipse(QPointF(at, y + 31), 10, 10);
+    p.setPen(Qt::NoPen);
+    p.setBrush(i == 3 ? mixed(value) : color());
+    p.drawEllipse(QPointF(at, y + 31), 6.5, 6.5);
   }
-  p.setPen(QPen(current.border, 1));
-  p.drawLine(0, 174, width(), 174);
-  drawIcon(p, "pencil", QRectF(20, 186, 24, 24), sampling ? current.accent : current.text);
-  p.setPen(current.text);
-  p.setFont(blockFont(11));
-  p.drawText(QRect(50, 184, 100, 28), Qt::AlignVCenter,
-             sampling ? T("Click the stage") : T("Eyedropper"));
-  if (none) {
-    p.setPen(QPen(QColor("#ff3355"), 2.5));
-    p.setBrush(Qt::white);
-    p.drawRoundedRect(152, 186, 24, 24, 4, 4);
-    p.drawLine(154, 208, 174, 188);
+  int y = below();
+  p.setPen(current.border);
+  p.drawLine(1, y + 4, width() - 2, y + 4);
+  // The colour now, next to the one it was.
+  QRectF box(14, y + 12, 34, 24);
+  checkers(p, box);
+  p.fillRect(QRectF(box.x(), box.y(), 17, 24), before);
+  p.fillRect(QRectF(box.x() + 17, box.y(), 17, 24), color());
+  p.setBrush(Qt::NoBrush);
+  p.drawRect(box);
+  if (sampling) {
+    p.setPen(current.text);
+    p.setFont(blockFont(10));
+    p.drawText(QRect(none ? 212 : 182, y + 10, 56, 30), Qt::AlignVCenter | Qt::TextWordWrap, T("Click the stage"));
   }
-}
-void ColorPicker::showHex() {
-  if (hex)
-    hex->setText(color().name());
+  for (int i = 0; i < recent.size(); ++i) {
+    auto r = recentAt(i);
+    QColor c(recent[i]);
+    if (c.alpha() < 255)
+      checkers(p, r);
+    p.setBrush(c);
+    p.setPen(current.border);
+    p.drawRect(r);
+  }
 }
 void ColorPicker::apply(QPoint pt) {
-  float f = qBound(0.f, float(pt.x() - 25) / 150, 1.f);
-  if (active == 0)
-    h = qMin(f, .999f);
-  else if (active == 1)
-    s = f;
-  else if (active == 2)
-    v = f;
-  else
+  if (active < 0)
     return;
-  update();
-  showHex();
-  emit picked(color());
+  (active == 3 ? opacity : value[size_t(active)]) = qBound(0., (pt.x() - 23) / 224., 1.);
+  changed();
 }
 void ColorPicker::mousePressEvent(QMouseEvent *e) {
   auto pt = e->pos();
   if (sampling) {
     sampling = false;
+    dropper->setChecked(false);
     auto c = sampler ? sampler(e->globalPosition().toPoint()) : QColor();
     if (c.isValid()) {
-      emit picked(c);
+      take(c);
+      changed();
       hide();
     } else
       update();
@@ -624,15 +792,18 @@ void ColorPicker::mousePressEvent(QMouseEvent *e) {
     hide();
     return;
   }
-  active = pt.y() < 168 ? qBound(0, (pt.y() - 8) / 52, 2) : -1;
-  if (pt.y() > 176) {
-    if (none && pt.x() > 145) {
-      emit picked(QColor(0, 0, 0, 0));
-      hide();
-    } else if (sampler)
-      sampling = true;
-    update();
-    return;
+  active = -1;
+  for (int i = 0; i < rows(); ++i)
+    if (QRect(8, 64 + i * 46, 254, 28).contains(pt))
+      active = i;
+  for (int i = 0; i < recent.size(); ++i)
+    if (recentAt(i).contains(pt)) {
+      take(QColor(recent[i]));
+      changed();
+    }
+  if (QRect(14, below() + 12, 17, 24).contains(pt)) {
+    take(before);
+    changed();
   }
   apply(pt);
 }
@@ -642,8 +813,18 @@ void ColorPicker::mouseMoveEvent(QMouseEvent *e) {
 }
 void ColorPicker::mouseReleaseEvent(QMouseEvent *) { active = -1; }
 void ColorPicker::keyPressEvent(QKeyEvent *e) {
-  if (e->key() == Qt::Key_Escape || e->key() == Qt::Key_Return)
+  if (e->key() == Qt::Key_Escape || e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)
     hide();
+}
+void ColorPicker::hideEvent(QHideEvent *) {
+  active = -1;
+  if (!std::exchange(used, false))
+    return;
+  auto c = color();
+  auto name = c.name(c.alpha() < 255 ? QColor::HexArgb : QColor::HexRgb);
+  recent.removeAll(name);
+  recent.prepend(name);
+  QSettings("OctoWarp", "OctoWarp").setValue("recentColors", recent.mid(0, 10));
 }
 
 Modal::Modal(QWidget *parent, const QString &title, QSize size)

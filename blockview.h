@@ -70,6 +70,7 @@ QPainterPath reporterPath(Shape shape, double w, double h);
 // Editing operations on a target's blocks.
 namespace blocks {
 QString top(const Obj &all, QString id);
+QSet<QString> changes(const Obj &a, const Obj &b); // ids that differ
 void collect(const Obj &all, const QString &id, QStringList &out,
              bool following);
 QString tail(const Obj &all, QString id);

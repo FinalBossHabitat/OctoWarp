@@ -53,6 +53,11 @@ void Workspace::setTarget(const Obj &target, int id, const QVector<DataItem> &d,
     uid = id;
   }
   bool changed = nextBlocks != blocks || nextComments != comments || !same;
+  bool names = !same || d.size() != data.size() || !std::equal(d.begin(), d.end(), data.begin(), [](auto &x, auto &y) {
+    return x.id == y.id && x.name == y.name && x.kind == y.kind && x.global == y.global;
+  });
+  // The palette does not depend on scripts, except for the custom blocks.
+  bool offer = names || !saving || fly.empty() || b != broadcasts || ext != extensions || isStage != stage;
   blocks = nextBlocks;
   comments = nextComments;
   data = d;
@@ -67,7 +72,7 @@ void Workspace::setTarget(const Obj &target, int id, const QVector<DataItem> &d,
       mode = Idle;
       dragView = preview = nullptr;
     }
-    rebuild();
+    rebuild(names);
   }
   if (!same) {
     if (remembered.contains(id))
@@ -87,19 +92,57 @@ void Workspace::setTarget(const Obj &target, int id, const QVector<DataItem> &d,
       }
     }
   }
-  buildPalette();
+  if (offer)
+    buildPalette();
   update();
 }
-void Workspace::rebuild() {
-  scripts.clear();
-  for (auto it = blocks.begin(); it != blocks.end(); ++it) {
-    auto b = it->toObject();
+// Only scripts with a changed block are laid out again.
+void Workspace::rebuild(bool everything) {
+  auto show = [&](const QString &id) {
+    auto b = blocks.value(id).toObject();
     if (!b["topLevel"].toBool() || b["shadow"].toBool())
-      continue;
-    auto s = ScriptView::build(blocks, it.key());
-    if (s->head)
+      return;
+    if (auto s = ScriptView::build(blocks, id); s->head)
       scripts.push_back(s);
+  };
+  if (everything || built.isEmpty()) {
+    scripts.clear();
+    for (auto it = blocks.begin(); it != blocks.end(); ++it)
+      show(it.key());
+  } else if (built != blocks) {
+    auto changed = blocks::changes(built, blocks);
+    QSet<QString> dirty;
+    for (auto all : {&built, &blocks}) {
+      QHash<QString, QString> roots;
+      for (auto &id : changed) {
+        QStringList way;
+        auto at = id;
+        while (!roots.contains(at)) {
+          auto b = all->value(at).toObject();
+          auto up = b["parent"].toString();
+          way << at;
+          roots[at] = at;
+          if (b["topLevel"].toBool() || up.isEmpty() || !all->contains(up))
+            break;
+          at = up;
+        }
+        auto root = roots.value(at);
+        for (auto &w : way)
+          roots[w] = root;
+        dirty << root;
+      }
+    }
+    std::erase_if(scripts, [&](const ScriptP &s) {
+      if (!dirty.contains(s->root) && std::none_of(changed.begin(), changed.end(), [&](auto &id) { return s->byId.contains(id); }))
+        return false;
+      dirty << s->root;
+      return true;
+    });
+    for (auto &id : dirty)
+      show(id);
+    std::sort(scripts.begin(), scripts.end(), [](auto &a, auto &b) { return a->root < b->root; });
   }
+  built = blocks;
   notes.clear();
   for (auto it = comments.begin(); it != comments.end(); ++it) {
     auto o = it->toObject();
@@ -143,9 +186,18 @@ void Workspace::clampScroll() {
   scroll.setY(qBound(r.top(), scroll.y(), qMax(r.top(), r.bottom() - view.height())));
 }
 void Workspace::commit(const QString &label) {
+  auto before = built;
   rebuild();
   update();
+  // Custom blocks are part of the palette.
+  saving = true;
+  if (before != blocks)
+    for (auto &id : blocks::changes(before, blocks))
+      for (auto all : {&before, &blocks})
+        if (all->value(id)["opcode"].toString().startsWith("procedures_prototype"))
+          saving = false;
   emit edited(label, blocks, comments);
+  saving = false;
 }
 void Workspace::setGlow(const QSet<QString> &ids) {
   if (ids == glow)
@@ -1100,7 +1152,7 @@ void Workspace::scrollBy(QPointF d, bool palette) {
   }
 }
 void Workspace::glideOn() {
-  double part = 1 - std::exp(-qBound(4., double(glideClock.restart()), 60.) / 38);
+  double part = 1 - std::exp(-qBound(4., double(glideClock.restart()), 60.) / 32);
   auto d = glide * part;
   if (glide.manhattanLength() < 1)
     d = glide;
@@ -1112,7 +1164,7 @@ void Workspace::glideOn() {
 void Workspace::wheelEvent(QWheelEvent *e) {
   closeEditor();
   bool wheel = e->pixelDelta().isNull();
-  QPointF d = wheel ? QPointF(e->angleDelta()) * .9 : QPointF(e->pixelDelta());
+  QPointF d = wheel ? QPointF(e->angleDelta()) * 1.9 : QPointF(e->pixelDelta());
   if (e->modifiers() & Qt::ShiftModifier && !d.x())
     d = {d.y(), 0};
   auto pos = e->position();
@@ -1121,7 +1173,7 @@ void Workspace::wheelEvent(QWheelEvent *e) {
   if (!palette && e->modifiers() & Qt::ControlModifier) {
     glide = {};
     auto w = toWorld(pos);
-    zoom = qBound(.2, zoom * std::exp(d.y() * .0017), 4.);
+    zoom = qBound(.2, zoom * std::exp(d.y() * .0011), 4.);
     scroll = w - (pos - canvasRect().topLeft()) / zoom;
     clampScroll();
     update();
@@ -1184,9 +1236,17 @@ void Workspace::beginDrag(QPointF pos) {
       dragPart = {};
       QStringList ids;
       blocks::collect(dragBlocks, id, ids, true);
-      for (auto &i : ids) {
-        dragPart[i] = dragBlocks[i];
-        dragBlocks.remove(i);
+      if (ids.size() < 100)
+        for (auto &i : ids) {
+          dragPart[i] = dragBlocks.value(i);
+          dragBlocks.remove(i);
+        }
+      else { // one pass is faster than taking many out
+        QSet<QString> gone(ids.begin(), ids.end());
+        Obj rest;
+        for (auto it = dragBlocks.constBegin(); it != dragBlocks.constEnd(); ++it)
+          (gone.contains(it.key()) ? dragPart : rest).insert(it.key(), it.value());
+        dragBlocks = rest;
       }
     }
   }
@@ -1411,6 +1471,8 @@ void Workspace::editItem(const QString &block, const ViewItem &item, QRectF scre
     picker->open(item.swatch, mapToGlobal(screen.bottomLeft().toPoint() + QPoint(0, 6)));
   } else if (item.kind == ViewItem::Literal || item.source == "$note")
     editText(block, item, screen, scale);
+  else if (item.source == "$keys")
+    pickKey(block, item, screen);
   else
     pickMenu(block, item, screen);
 }
@@ -1548,6 +1610,69 @@ void Workspace::setField(const QString &block, const ViewItem &item, const QStri
   }
   blocks[key] = b;
   commit(T("Edit field"));
+}
+// Waits for the key that the block is to use.
+class KeyCatcher : public QFrame {
+public:
+  KeyCatcher(QWidget *parent, const QString &now, const Category &c, std::function<void(QString)> fn)
+      : QFrame(parent, Qt::Popup), done(std::move(fn)) {
+    setAttribute(Qt::WA_DeleteOnClose);
+    setObjectName("keys");
+    setStyleSheet(QString("QFrame#keys{background:%1;border:1px solid %2;border-radius:6px;}QLabel{color:white;}"
+                          "QPushButton{color:white;border:1px solid rgba(255,255,255,0.5);border-radius:4px;padding:5px 12px;}"
+                          "QPushButton:hover{background:%3;}")
+                      .arg(c.primary.name(), c.tertiary.name(), c.secondary.name()));
+    auto l = new QVBoxLayout(this);
+    l->setContentsMargins(16, 12, 16, 12);
+    l->setSpacing(8);
+    auto big = new QLabel(T("Press a key"));
+    big->setStyleSheet("font-size:15px;font-weight:bold;");
+    big->setAlignment(Qt::AlignCenter);
+    l->addWidget(big);
+    auto small = new QLabel(T("Now: %1").arg(menuLabel("$keys", now)));
+    small->setAlignment(Qt::AlignCenter);
+    l->addWidget(small);
+    auto any = new QPushButton(T("Any key"));
+    any->setFocusPolicy(Qt::NoFocus);
+    connect(any, &QPushButton::clicked, this, [this] { choose("any"); });
+    l->addWidget(any);
+    setFocusPolicy(Qt::StrongFocus);
+  }
+
+protected:
+  void keyPressEvent(QKeyEvent *e) override {
+    if (auto n = keyName(e); !n.isEmpty() && !e->isAutoRepeat())
+      choose(n);
+  }
+  bool focusNextPrevChild(bool) override { return false; } // Tab is a key as well
+  bool event(QEvent *e) override {
+    if (e->type() == QEvent::ShortcutOverride) {
+      e->accept();
+      return true;
+    }
+    return QFrame::event(e);
+  }
+
+private:
+  void choose(const QString &name) {
+    if (auto fn = std::exchange(done, nullptr)) {
+      close();
+      fn(name);
+    }
+  }
+  std::function<void(QString)> done;
+};
+void Workspace::pickKey(const QString &block, const ViewItem &item, QRectF screen) {
+  auto c = categoryOf(blocks.value(block).toObject()["opcode"].toString());
+  auto now = item.text;
+  for (auto &o : options("$keys", {}))
+    if (o.first == item.text)
+      now = o.second;
+  auto k = new KeyCatcher(this, now, c, [this, block, item](const QString &name) { setField(block, item, name, {}); });
+  k->adjustSize();
+  k->move(mapToGlobal(screen.bottomLeft().toPoint() + QPoint(0, 5)));
+  k->show();
+  k->setFocus();
 }
 void Workspace::pickMenu(const QString &block, const ViewItem &item, QRectF screen) {
   auto b = blocks.value(block).toObject();

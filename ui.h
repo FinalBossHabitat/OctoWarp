@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include "lang.h"
 #include <QtWidgets>
 
@@ -12,6 +13,7 @@ void setTheme(bool dark, QColor accent);
 QString styleSheet();
 QFont blockFont(double px, int weight = QFont::Medium);
 // Icons are drawn from small path descriptions so they follow the theme.
+QPixmap colorSample(QColor c, QSize size, bool none = false); // for buttons
 QIcon icon(const QString &name, QColor color = {}, int size = 24);
 void drawIcon(QPainter &p, const QString &name, const QRectF &r, QColor color);
 
@@ -71,12 +73,13 @@ private:
   QVector<Choice> choices;
 };
 
-// Colour, saturation and brightness sliders with an eyedropper.
+// Sliders for a colour in one of three systems, with opacity, a hex field, an
+// eyedropper and the colours used last.
 class ColorPicker : public QFrame {
   Q_OBJECT
 public:
   explicit ColorPicker(QWidget *parent = nullptr);
-  void open(QColor c, const QPoint &global, bool allowNone = false);
+  void open(QColor c, const QPoint &global, bool allowNone = false, bool allowAlpha = false);
   std::function<QColor(QPoint)> sampler; // global position to colour
 
 signals:
@@ -88,15 +91,29 @@ protected:
   void mouseMoveEvent(QMouseEvent *e) override;
   void mouseReleaseEvent(QMouseEvent *) override;
   void keyPressEvent(QKeyEvent *e) override;
+  void hideEvent(QHideEvent *) override;
 
 private:
+  enum System { Hsb, Rgb, Okhsl };
   void apply(QPoint p);
-  QColor color() const { return QColor::fromHsvF(h, s, v); }
-  float h = 0, s = 1, v = 1;
-  int active = -1;
-  bool none = false, sampling = false;
+  QColor mixed(const std::array<double, 3> &v) const; // without opacity
+  QColor color() const;
+  void take(QColor c);
+  void changed();
+  void show_(); // values into the fields
+  int rows() const { return alpha ? 4 : 3; }
+  int below() const { return 46 + rows() * 46; }
+  QRect recentAt(int i) const { return {14 + i * 25, below() + 48, 20, 20}; }
+  std::array<double, 3> value{0, 1, 1};
+  double opacity = 1;
+  int system = Hsb, active = -1;
+  bool none = false, sampling = false, alpha = false, used = false;
+  QColor before;
   QLineEdit *hex = nullptr;
-  void showHex();
+  std::array<QSpinBox *, 4> fields{};
+  std::array<QToolButton *, 3> systems{};
+  QToolButton *dropper = nullptr, *clear = nullptr;
+  QStringList recent;
 };
 
 class Modal : public QDialog {

@@ -14,20 +14,26 @@ struct VecItem {
   // Text and raw items keep a transform instead.
   QTransform matrix;
   QString text, family;
-  double fontSize = 24;
+  double fontSize = 24, leading = 0; // distance of lines, 0 for the usual one
   bool bold = false, italic = false;
   int align = 0; // of text around its position: left, middle, right
   QString blend; // CSS name, empty for normal
   QByteArray raw; // SVG fragment that is kept as it is
   QRectF rawBox;
   std::shared_ptr<QSvgRenderer> svg;
+  QImage picture; // of a raw <image>
+  mutable QImage shown; // the same at the size it was last drawn
 
   QPainterPath outline() const; // clickable area
   QRectF bounds() const;        // including the stroke
   void transform(const QTransform &t);
   void paint(QPainter &p) const;
   QFont font() const;
+  double lineHeight() const { return leading > 0 ? leading : fontSize * 1.2; }
+  double advance(const QString &line) const;
+  QPainterPath textPath() const; // before the transform
 };
+QBrush movedBrush(const QBrush &b, const QTransform &t);
 struct VecDoc {
   QVector<VecItem> items;
   static VecDoc parse(const QByteArray &svg, QPointF center);
@@ -37,7 +43,20 @@ struct VecDoc {
   void paint(QPainter &p) const;
 };
 // The area a costume covers: its view box or, without one, its drawn content.
+// The drawing in the form the renderer understands: it skips nested <svg>
+// elements and knows blend modes only as an attribute.
+QByteArray readySvg(const QByteArray &svg);
 QRectF svgBox(const QByteArray &svg, const QSvgRenderer &loaded);
+// A drawing that is only shown. Qt's renderer steps in for what VecDoc cannot
+// take apart; on its own it runs lines of text together and drops shapes.
+struct SvgArt {
+  VecDoc doc;
+  std::shared_ptr<QSvgRenderer> svg;
+  QRectF box;
+  bool valid = false;
+  static SvgArt load(const QByteArray &data);
+  void render(QPainter &p, const QRectF &target) const;
+};
 QPainterPath parsePathData(const QString &d);
 QString pathData(const QPainterPath &p);
 QPainter::CompositionMode blendMode(const QString &css);

@@ -13,11 +13,60 @@ QFont VecItem::font() const {
       {"Pixel", {"Grand9K Pixel", "Noto Sans Mono"}},
       {"Scratch", {"Scratch", "Noto Sans"}}};
   QFont f;
-  f.setFamilies(fonts.value(family, {family}));
+  f.setFamilies(fonts.value(family, {family, "Noto Sans", "Segoe UI"}));
+  f.setHintingPreference(QFont::PreferNoHinting);
   f.setPixelSize(qMax(1, int(std::round(fontSize))));
   f.setBold(bold);
   f.setItalic(italic);
   return f;
+}
+// Text is measured and drawn at one size and scaled, so that fractions of a
+// pixel in its size count.
+static constexpr int textUnit = 64;
+static QFont unitFont(const VecItem &i) {
+  auto f = i.font();
+  f.setPixelSize(textUnit);
+  return f;
+}
+double VecItem::advance(const QString &line) const { return QFontMetricsF(unitFont(*this)).horizontalAdvance(line) * fontSize / textUnit; }
+QPainterPath VecItem::textPath() const {
+  QPainterPath p;
+  auto f = unitFont(*this);
+  double k = fontSize / textUnit, y = 0;
+  QFontMetricsF fm(f);
+  for (auto &line : text.split('\n')) {
+    p.addText(align ? -fm.horizontalAdvance(line) * align / 2 : 0, y / k, f, line);
+    y += lineHeight();
+  }
+  p.setFillRule(Qt::WindingFill);
+  return QTransform::fromScale(k, k).map(p);
+}
+QBrush movedBrush(const QBrush &b, const QTransform &t) {
+  auto g = b.gradient();
+  if (!g)
+    return b;
+  bool even = std::fabs(t.m11() * t.m21() + t.m12() * t.m22()) < 1e-6 * std::fabs(t.determinant()) + 1e-12 &&
+              std::fabs(std::hypot(t.m11(), t.m12()) - std::hypot(t.m21(), t.m22())) < 1e-4 * std::hypot(t.m11(), t.m12());
+  if (!even || !b.transform().isIdentity()) {
+    QBrush out(b);
+    out.setTransform(b.transform() * t);
+    return out;
+  }
+  if (g->type() == QGradient::LinearGradient) {
+    auto &l = static_cast<const QLinearGradient &>(*g);
+    QLinearGradient n(t.map(l.start()), t.map(l.finalStop()));
+    n.setStops(l.stops());
+    n.setSpread(l.spread());
+    return n;
+  }
+  if (g->type() == QGradient::RadialGradient) {
+    auto &r = static_cast<const QRadialGradient &>(*g);
+    QRadialGradient n(t.map(r.center()), r.radius() * std::sqrt(std::fabs(t.determinant())), t.map(r.focalPoint()));
+    n.setStops(r.stops());
+    n.setSpread(r.spread());
+    return n;
+  }
+  return b;
 }
 QPainter::CompositionMode blendMode(const QString &css) {
   static const QHash<QString, QPainter::CompositionMode> modes = {
@@ -41,11 +90,12 @@ QPainterPath VecItem::outline() const {
   QPainterPath p;
   if (kind == Text) {
     double y = 0;
-    QFontMetricsF fm(font());
+    QFontMetricsF fm(unitFont(*this));
+    double k = fontSize / textUnit;
     for (auto &line : text.split('\n')) {
-      double w = fm.horizontalAdvance(line);
-      p.addRect(QRectF(-w * align / 2, y - fm.ascent(), qMax(4., w), fm.height()));
-      y += fontSize * 1.2;
+      double w = fm.horizontalAdvance(line) * k;
+      p.addRect(QRectF(-w * align / 2, y - fm.ascent() * k, qMax(4., w), fm.height() * k));
+      y += lineHeight();
     }
   } else
     p.addRect(rawBox);
@@ -60,35 +110,17 @@ QRectF VecItem::bounds() const {
   return r;
 }
 void VecItem::transform(const QTransform &t) {
+  // Gradients are kept in the coordinates of the drawing.
+  fill = movedBrush(fill, t);
+  if (stroke.style() != Qt::NoPen)
+    stroke.setBrush(movedBrush(stroke.brush(), t));
   if (kind != Path) {
     matrix = matrix * t;
     return;
   }
   path = t.map(path);
-  double s = std::sqrt(std::fabs(t.determinant()));
   if (stroke.style() != Qt::NoPen)
-    stroke.setWidthF(stroke.widthF() * s);
-  // Gradients are kept in absolute coordinates.
-  auto moved = [&](const QBrush &b) -> QBrush {
-    if (!b.gradient())
-      return b;
-    if (b.gradient()->type() == QGradient::LinearGradient) {
-      auto &l = static_cast<const QLinearGradient &>(*b.gradient());
-      QLinearGradient n(t.map(l.start()), t.map(l.finalStop()));
-      n.setStops(l.stops());
-      return n;
-    }
-    if (b.gradient()->type() == QGradient::RadialGradient) {
-      auto &r = static_cast<const QRadialGradient &>(*b.gradient());
-      QRadialGradient n(t.map(r.center()), r.radius() * s, t.map(r.focalPoint()));
-      n.setStops(r.stops());
-      return n;
-    }
-    return b;
-  };
-  fill = moved(fill);
-  if (stroke.style() != Qt::NoPen && stroke.brush().gradient())
-    stroke.setBrush(moved(stroke.brush()));
+    stroke.setWidthF(stroke.widthF() * std::sqrt(std::fabs(t.determinant())));
 }
 void VecItem::paint(QPainter &p) const {
   p.save();
@@ -100,19 +132,85 @@ void VecItem::paint(QPainter &p) const {
     p.setBrush(fill);
     p.drawPath(path);
   } else if (kind == Text) {
-    p.setTransform(matrix, true);
-    p.setFont(font());
-    p.setPen(fill.color());
-    double y = 0;
-    for (auto &line : text.split('\n')) {
-      p.drawText(QPointF(align ? -QFontMetricsF(font()).horizontalAdvance(line) * align / 2 : 0, y), line);
-      y += fontSize * 1.2;
+    if (stroke.style() != Qt::NoPen || fill.gradient()) {
+      auto pen = stroke;
+      if (pen.style() != Qt::NoPen)
+        pen.setWidthF(pen.widthF() * std::sqrt(std::fabs(matrix.determinant())));
+      p.setPen(pen);
+      p.setBrush(fill);
+      p.drawPath(matrix.map(textPath()));
+    } else {
+      double k = fontSize / textUnit, y = 0;
+      p.setTransform(matrix, true);
+      p.scale(k, k);
+      p.setFont(unitFont(*this));
+      p.setPen(fill.color());
+      for (auto &line : text.split('\n')) {
+        p.drawText(QPointF(align ? -advance(line) / k * align / 2 : 0, y / k), line);
+        y += lineHeight();
+      }
     }
+  } else if (!picture.isNull()) {
+    p.setTransform(matrix, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, !raw.contains("pixelated"));
+    // Shrinking a lot at once would leave out pixels, so that is done first.
+    auto m = p.worldTransform();
+    double ratio = p.device() ? p.device()->devicePixelRatioF() : 1;
+    QSize fits(qCeil(rawBox.width() * std::hypot(m.m11(), m.m12()) * ratio), qCeil(rawBox.height() * std::hypot(m.m21(), m.m22()) * ratio));
+    if (!fits.isEmpty() && p.testRenderHint(QPainter::SmoothPixmapTransform) && picture.width() > fits.width() * 1.5 && picture.height() > fits.height() * 1.5) {
+      if (shown.size() != fits)
+        shown = picture.scaled(fits, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+      p.drawImage(rawBox, shown);
+    } else
+      p.drawImage(rawBox, picture);
   } else if (svg) {
     p.setTransform(matrix, true);
     svg->render(&p, rawBox);
   }
   p.restore();
+}
+// The blend modes that QPainter does not know, as CSS defines them.
+static bool blendsColors(const QString &mode) { return mode == "hue" || mode == "saturation" || mode == "color" || mode == "luminosity"; }
+static void blendColors(QImage &below, const QImage &above, const QString &mode) {
+  struct C {
+    float r, g, b;
+  };
+  auto lum = [](C c) { return .3f * c.r + .59f * c.g + .11f * c.b; };
+  auto sat = [](C c) { return qMax(c.r, qMax(c.g, c.b)) - qMin(c.r, qMin(c.g, c.b)); };
+  auto setLum = [&](C c, float l) {
+    float d = l - lum(c);
+    c = {c.r + d, c.g + d, c.b + d};
+    float now = lum(c), low = qMin(c.r, qMin(c.g, c.b)), high = qMax(c.r, qMax(c.g, c.b));
+    auto fit = [&](float v) {
+      if (low < 0 && now > low)
+        v = now + (v - now) * now / (now - low);
+      if (high > 1 && high > now)
+        v = now + (v - now) * (1 - now) / (high - now);
+      return v;
+    };
+    return C{fit(c.r), fit(c.g), fit(c.b)};
+  };
+  auto setSat = [](C c, float s) {
+    float low = qMin(c.r, qMin(c.g, c.b)), span = qMax(c.r, qMax(c.g, c.b)) - low;
+    return span <= 0 ? C{0, 0, 0} : C{(c.r - low) * s / span, (c.g - low) * s / span, (c.b - low) * s / span};
+  };
+  for (int y = 0; y < below.height(); ++y) {
+    auto to = reinterpret_cast<QRgb *>(below.scanLine(y));
+    auto from = reinterpret_cast<const QRgb *>(above.constScanLine(y));
+    for (int x = 0; x < below.width(); ++x) {
+      float as = qAlpha(from[x]) / 255.f, ab = qAlpha(to[x]) / 255.f;
+      if (as <= 0)
+        continue;
+      C s{qRed(from[x]) / 255.f / as, qGreen(from[x]) / 255.f / as, qBlue(from[x]) / 255.f / as}, b{0, 0, 0}, m = s;
+      if (ab > 0) {
+        b = {qRed(to[x]) / 255.f / ab, qGreen(to[x]) / 255.f / ab, qBlue(to[x]) / 255.f / ab};
+        m = mode == "hue" ? setLum(setSat(s, sat(b)), lum(b)) : mode == "saturation" ? setLum(setSat(b, sat(s)), lum(b)) : mode == "color" ? setLum(s, lum(b)) : setLum(b, lum(s));
+      }
+      auto mix = [&](float cs, float cb, float cm) { return qBound(0, qRound(255 * (as * (1 - ab) * cs + ab * (1 - as) * cb + as * ab * cm)), 255); };
+      int a = qBound(0, qRound(255 * (as + ab - as * ab)), 255);
+      to[x] = qRgba(qMin(a, mix(s.r, b.r, m.r)), qMin(a, mix(s.g, b.g, m.g)), qMin(a, mix(s.b, b.b, m.b)), a);
+    }
+  }
 }
 QRectF VecDoc::bounds() const {
   QRectF r;
@@ -131,8 +229,25 @@ void VecDoc::paint(QPainter &p) const {
     QPainter q(&layer);
     q.setRenderHints(p.renderHints());
     q.setTransform(p.worldTransform());
-    for (auto &i : items)
-      i.paint(q);
+    for (auto &i : items) {
+      if (!blendsColors(i.blend)) {
+        i.paint(q);
+        continue;
+      }
+      QImage one(layer.size(), layer.format());
+      one.setDevicePixelRatio(r);
+      one.fill(Qt::transparent);
+      QPainter o(&one);
+      o.setRenderHints(p.renderHints());
+      o.setTransform(p.worldTransform());
+      i.paint(o);
+      o.end();
+      q.end();
+      blendColors(layer, one, i.blend);
+      q.begin(&layer);
+      q.setRenderHints(p.renderHints());
+      q.setTransform(p.worldTransform());
+    }
     q.end();
     p.save();
     p.resetTransform();
@@ -418,7 +533,7 @@ QString shortPathData(const QPainterPath &p, int decimals) {
 namespace {
 struct Style {
   QString fill = "#000", stroke = "none";
-  double fillOpacity = 1, strokeOpacity = 1, opacity = 1, width = 1, fontSize = 16;
+  double fillOpacity = 1, strokeOpacity = 1, opacity = 1, width = 1, fontSize = 16, miter = 4;
   Qt::PenCapStyle cap = Qt::FlatCap;
   Qt::PenJoinStyle join = Qt::MiterJoin;
   bool evenOdd = false, bold = false, italic = false, hidden = false;
@@ -430,6 +545,7 @@ struct Style {
 struct Gradient {
   bool radial = false, userSpace = false;
   double a[5] = {0, 0, 1, 0, 0};
+  QGradient::Spread spread = QGradient::PadSpread;
   QGradientStops stops;
   QTransform m;
   QString href;
@@ -505,6 +621,7 @@ struct Importer {
       s.cap = get("stroke-linecap") == "round" ? Qt::RoundCap : get("stroke-linecap") == "square" ? Qt::SquareCap : Qt::FlatCap;
     if (has("stroke-linejoin"))
       s.join = get("stroke-linejoin") == "round" ? Qt::RoundJoin : get("stroke-linejoin") == "bevel" ? Qt::BevelJoin : Qt::MiterJoin;
+    if (has("stroke-miterlimit")) s.miter = get("stroke-miterlimit").toDouble();
     if (has("fill-rule")) s.evenOdd = get("fill-rule") == "evenodd";
     if (has("font-size")) s.fontSize = length(get("font-size"), 16);
     if (has("font-family")) s.family = get("font-family").section(',', 0, 0).remove('"').remove('\'');
@@ -547,15 +664,23 @@ struct Importer {
         t = t * QTransform(box.width(), 0, 0, box.height(), box.x(), box.y());
       }
       t = t * s.m;
+      if (g.stops.isEmpty())
+        return Qt::NoBrush;
       if (g.radial) {
-        QRadialGradient r(t.map(QPointF(g.a[0], g.a[1])), g.a[2] * std::sqrt(std::fabs(t.determinant())),
-                          t.map(QPointF(g.a[3], g.a[4])));
+        if (g.a[2] <= 0)
+          return QBrush(g.stops.last().second);
+        QRadialGradient r(QPointF(g.a[0], g.a[1]), g.a[2], QPointF(g.a[3], g.a[4]));
         r.setStops(g.stops);
-        return r;
+        r.setSpread(g.spread);
+        return movedBrush(r, t);
       }
-      QLinearGradient l(t.map(QPointF(g.a[0], g.a[1])), t.map(QPointF(g.a[2], g.a[3])));
+      if (g.a[0] == g.a[2] && g.a[1] == g.a[3])
+        return QBrush(g.stops.last().second);
+      QLinearGradient l(QPointF(g.a[0], g.a[1]), QPointF(g.a[2], g.a[3]));
       l.setStops(g.stops);
-      return l;
+      l.setSpread(g.spread);
+      // A slanted line keeps its angle when it is stretched, unlike in SVG.
+      return movedBrush(l, t);
     }
     auto c = cssColor(value, s.color);
     c.setAlphaF(float(c.alphaF() * opacity));
@@ -565,18 +690,183 @@ struct Importer {
     if (s.hidden || path.isEmpty())
       return;
     VecItem i;
+    auto flat = path;
     path = s.m.map(path);
     path.setFillRule(s.evenOdd ? Qt::OddEvenFill : Qt::WindingFill);
     i.path = path;
     i.fill = brush(s.fill, s.fillOpacity, s, path);
     auto line = brush(s.stroke, s.strokeOpacity, s, path);
-    if (line.style() != Qt::NoBrush && s.width > 0)
+    double along = std::hypot(s.m.m11(), s.m.m12()), across = std::hypot(s.m.m21(), s.m.m22());
+    bool lined = line.style() != Qt::NoBrush && s.width > 0,
+         uneven = lined && (std::fabs(along - across) > .03 * qMax(along, across) || std::fabs(s.m.m11() * s.m.m21() + s.m.m12() * s.m.m22()) > .03 * along * across);
+    if (lined) {
       i.stroke = QPen(line, s.width * std::sqrt(std::fabs(s.m.determinant())), Qt::SolidLine, s.cap, s.join);
+      i.stroke.setMiterLimit(s.miter / 2);
+    }
     i.opacity = s.opacity;
     i.groups = s.groups;
     i.blend = s.blend;
+    if (uneven) {
+      // A stretched line is not equally wide everywhere, so it becomes a shape.
+      QPainterPathStroker st(QPen(Qt::black, s.width, Qt::SolidLine, s.cap, s.join));
+      st.setMiterLimit(s.miter / 2);
+      st.setCurveThreshold(.05);
+      auto edge = i;
+      edge.path = s.m.map(st.createStroke(flat));
+      edge.path.setFillRule(Qt::WindingFill);
+      edge.fill = line;
+      edge.stroke = i.stroke = Qt::NoPen;
+      if (i.fill.style() != Qt::NoBrush)
+        items << i;
+      items << edge;
+      return;
+    }
     if (i.fill.style() != Qt::NoBrush || i.stroke.style() != Qt::NoPen)
       items << i;
+  }
+  // A piece of text with one look, at a place of its own.
+  struct Run {
+    QString text;
+    double x, y;
+    Style s;
+    bool starts; // names its own x
+  };
+  QVector<Run> runs;
+  double penX = 0, penY = 0;
+  bool preserve = false;
+  static VecItem look(const Style &s) {
+    VecItem i;
+    i.kind = VecItem::Text;
+    i.family = s.family;
+    i.fontSize = s.fontSize;
+    i.bold = s.bold;
+    i.italic = s.italic;
+    i.align = s.align;
+    i.opacity = s.opacity;
+    i.blend = s.blend;
+    i.groups = s.groups;
+    return i;
+  }
+  void place(const QHash<QString, QString> &a, const Style &s, bool first) {
+    auto size = [&](const char *k) {
+      auto v = a.value(QLatin1String(k)).trimmed();
+      return v.endsWith("em") ? length(v) * s.fontSize : length(v);
+    };
+    if (first)
+      penX = penY = 0;
+    if (a.contains("x"))
+      penX = size("x");
+    if (a.contains("y"))
+      penY = size("y");
+    penX += size("dx");
+    penY += size("dy");
+    if (a.contains("x") || a.contains("y") || a.contains("dy") || first)
+      runs << Run{{}, penX, penY, s, first || a.contains("x")};
+  }
+  void characters(QString t, const Style &s) {
+    t.replace('\n', ' ').replace('\t', ' ').remove('\r');
+    if (!preserve) {
+      static const QRegularExpression many(" +");
+      t.replace(many, " ");
+      if ((runs.isEmpty() || runs.last().text.isEmpty() || runs.last().text.endsWith(' ')) && t.startsWith(' '))
+        t.remove(0, 1);
+    }
+    if (t.isEmpty())
+      return;
+    auto alike = [](const Style &a, const Style &b) {
+      return a.fill == b.fill && a.stroke == b.stroke && a.fontSize == b.fontSize && a.bold == b.bold && a.italic == b.italic && a.family == b.family && a.fillOpacity == b.fillOpacity;
+    };
+    if (runs.isEmpty() || (!runs.last().text.isEmpty() && !alike(runs.last().s, s)))
+      runs << Run{{}, penX, penY, s, false};
+    else if (runs.last().text.isEmpty())
+      runs.last().s = s;
+    runs.last().text += t;
+    penX += look(s).advance(t);
+  }
+  void finishText() {
+    auto all = std::exchange(runs, {});
+    while (!all.isEmpty() && all.first().text.isEmpty())
+      all.removeFirst();
+    while (!all.isEmpty() && all.last().text.isEmpty())
+      all.removeLast();
+    if (all.isEmpty())
+      return;
+    auto &one = all.first();
+    double step = all.size() > 1 ? all[1].y - one.y : 0;
+    bool block = all.size() == 1 || step > 0;
+    for (qsizetype i = 1; i < all.size() && block; ++i) {
+      auto &r = all[i];
+      block = r.starts && r.x == one.x && std::fabs(r.y - one.y - step * double(i)) < .01 &&
+              (r.text.isEmpty() || (r.s.fill == one.s.fill && r.s.stroke == one.s.stroke && r.s.fontSize == one.s.fontSize && r.s.bold == one.s.bold &&
+                                    r.s.italic == one.s.italic && r.s.family == one.s.family && r.s.width == one.s.width && r.s.align == one.s.align));
+    }
+    auto put = [&](const Run &r, const QString &text, int group) {
+      if (text.trimmed().isEmpty() || r.s.hidden)
+        return;
+      auto i = look(r.s);
+      i.text = text;
+      i.leading = block && all.size() > 1 ? step : 0;
+      i.matrix = QTransform::fromTranslate(r.x, r.y) * r.s.m;
+      if (group)
+        i.groups << group;
+      auto area = i.outline();
+      i.fill = brush(r.s.fill, r.s.fillOpacity, r.s, area);
+      auto line = brush(r.s.stroke, r.s.strokeOpacity, r.s, area);
+      if (line.style() != Qt::NoBrush && r.s.width > 0) {
+        i.stroke = QPen(line, r.s.width, Qt::SolidLine, r.s.cap, r.s.join);
+        i.stroke.setMiterLimit(r.s.miter / 2);
+      }
+      if (i.fill.style() != Qt::NoBrush || i.stroke.style() != Qt::NoPen)
+        items << i;
+    };
+    if (block) {
+      QStringList lines;
+      for (auto &r : all)
+        lines << r.text;
+      put(one, lines.join('\n'), 0);
+    } else {
+      int id = 1000000 + int(items.size());
+      for (auto &r : all)
+        put(r, r.text, id);
+    }
+  }
+  bool addPicture(const QHash<QString, QString> &a, const Style &s) {
+    auto url = a.value("href");
+    auto comma = url.indexOf(',');
+    if (!url.startsWith("data:") || comma < 0)
+      return true; // files elsewhere are not loaded
+    auto body = url.mid(comma + 1).toLatin1();
+    auto data = url.left(comma).contains("base64") ? QByteArray::fromBase64(body) : QByteArray::fromPercentEncoding(body);
+    VecItem i;
+    static QCache<QByteArray, QImage> known(400000); // kilobytes
+    auto key = QCryptographicHash::hash(data, QCryptographicHash::Md5);
+    if (auto k = known.object(key))
+      i.picture = *k;
+    else {
+      if (!i.picture.loadFromData(data))
+        return false;
+      known.insert(key, new QImage(i.picture), qMax<qsizetype>(1, i.picture.sizeInBytes() / 1024));
+    }
+    QSizeF size(i.picture.size());
+    QRectF r(length(a.value("x")), length(a.value("y")), length(a.value("width"), size.width()), length(a.value("height"), size.height()));
+    if (s.hidden || r.isEmpty())
+      return true;
+    if (!a.value("preserveAspectRatio").startsWith("none")) {
+      auto fit = size.scaled(r.size(), Qt::KeepAspectRatio);
+      r = QRectF(r.x() + (r.width() - fit.width()) / 2, r.y() + (r.height() - fit.height()) / 2, fit.width(), fit.height());
+    }
+    i.kind = VecItem::Raw;
+    i.rawBox = r;
+    i.matrix = s.m;
+    i.opacity = s.opacity;
+    i.blend = s.blend;
+    i.groups = s.groups;
+    bool dots = a.value("image-rendering") == "pixelated" || a.value("image-rendering") == "optimizeSpeed";
+    i.raw = QString("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><image x=\"%1\" y=\"%2\" width=\"%3\" height=\"%4\" preserveAspectRatio=\"none\"%5 xlink:href=\"%6\"/></svg>")
+                .arg(num(r.x()), num(r.y()), num(r.width()), num(r.height()), dots ? " style=\"image-rendering:pixelated\"" : "", url.toHtmlEscaped())
+                .toUtf8();
+    items << i;
+    return true;
   }
   void collectGradients(const QByteArray &data) {
     QXmlStreamReader x(data);
@@ -590,6 +880,7 @@ struct Importer {
           Gradient g;
           g.radial = name == u"radialGradient";
           g.userSpace = a["gradientUnits"] == "userSpaceOnUse";
+          g.spread = a["spreadMethod"] == "reflect" ? QGradient::ReflectSpread : a["spreadMethod"] == "repeat" ? QGradient::RepeatSpread : QGradient::PadSpread;
           auto v = [&](const char *k, double def) {
             auto s = a.value(QLatin1String(k));
             return s.isEmpty() ? def : s.endsWith('%') ? s.chopped(1).toDouble() / 100 : length(s, def);
@@ -625,7 +916,6 @@ struct Importer {
     QXmlStreamReader x(data);
     QVector<Style> stack{Style{}};
     int group = 0, depthText = 0;
-    VecItem text;
     while (!x.atEnd() && ok) {
       auto t = x.readNext();
       if (t == QXmlStreamReader::StartElement) {
@@ -677,22 +967,17 @@ struct Importer {
         } else if (name == "polygon" || name == "polyline")
           add(parsePathData("M" + a["points"] + (name == "polygon" ? "Z" : "")), s);
         else if (name == "text" || name == "tspan") {
-          if (name == "text") {
+          bool first = name == "text";
+          if (first) {
             depthText = int(stack.size());
-            text = {};
-            text.kind = VecItem::Text;
-            text.matrix = QTransform::fromTranslate(v("x"), v("y")) * s.m;
-            text.groups = s.groups;
-          } else if (!text.text.isEmpty())
-            text.text += '\n';
-          text.fill = brush(s.fill, s.fillOpacity, s, {});
-          text.family = s.family;
-          text.fontSize = s.fontSize;
-          text.bold = s.bold;
-          text.italic = s.italic;
-          text.opacity = s.opacity;
-          text.blend = s.blend;
-          text.align = s.align;
+            runs.clear();
+            preserve = a.value("space") == "preserve";
+          } else if (!depthText)
+            return false;
+          place(a, s, first);
+        } else if (name == "image") {
+          if (!addPicture(a, s))
+            return false;
         } else
           return false;
         stack << s;
@@ -700,17 +985,12 @@ struct Importer {
         stack.removeLast();
         if (depthText && stack.size() == depthText) {
           depthText = 0;
-          if (!text.text.trimmed().isEmpty() && text.fill.style() == Qt::SolidPattern)
-            items << text;
-          else if (!text.text.trimmed().isEmpty())
-            return false;
+          finishText();
         }
         if (stack.isEmpty())
           break;
       } else if (t == QXmlStreamReader::Characters && depthText) {
-        auto s = x.text().toString();
-        if (!s.trimmed().isEmpty())
-          text.text += s;
+        characters(x.text().toString(), stack.last());
       }
     }
     return ok && !x.hasError();
@@ -722,14 +1002,14 @@ QString colorName(QColor c) { return c.name(QColor::HexRgb); }
 VecDoc VecDoc::parse(const QByteArray &data, QPointF center) {
   VecDoc doc;
   Importer in;
-  if (in.run(data))
+  if (in.run(readySvg(data)))
     doc.items = in.items;
   else {
     // Something the editor cannot take apart: keep it whole.
     VecItem i;
     i.kind = VecItem::Raw;
     i.raw = data;
-    i.svg = std::make_shared<QSvgRenderer>(data);
+    i.svg = std::make_shared<QSvgRenderer>(readySvg(data));
     i.rawBox = i.svg->viewBoxF();
     if (i.svg->isValid())
       doc.items << i;
@@ -738,6 +1018,11 @@ VecDoc VecDoc::parse(const QByteArray &data, QPointF center) {
   for (auto &i : doc.items)
     i.transform(t);
   return doc;
+}
+static QString matrix(const QTransform &m) {
+  return QString("matrix(%1 %2 %3 %4 %5 %6)")
+      .arg(m.m11(), 0, 'g', 8).arg(m.m12(), 0, 'g', 8).arg(m.m21(), 0, 'g', 8)
+      .arg(m.m22(), 0, 'g', 8).arg(m.dx(), 0, 'g', 8).arg(m.dy(), 0, 'g', 8);
 }
 QByteArray VecDoc::write(QPointF &center, int decimals) const {
   auto box = bounds();
@@ -753,18 +1038,21 @@ QByteArray VecDoc::write(QPointF &center, int decimals) const {
       return QString(" %1=\"none\"").arg(key);
     if (auto g = b.gradient()) {
       auto id = QString("g%1").arg(++next);
+      QString more = b.transform().isIdentity() ? QString() : " gradientTransform=\"" + matrix(b.transform()) + "\"";
+      if (g->spread() != QGradient::PadSpread)
+        more += g->spread() == QGradient::ReflectSpread ? " spreadMethod=\"reflect\"" : " spreadMethod=\"repeat\"";
       QString stops;
       for (auto &s : g->stops())
         stops += QString("<stop offset=\"%1\" stop-color=\"%2\" stop-opacity=\"%3\"/>")
                      .arg(num(s.first), colorName(s.second), num(s.second.alphaF()));
       if (g->type() == QGradient::RadialGradient) {
         auto r = static_cast<const QRadialGradient *>(g);
-        defs += QString("<radialGradient id=\"%1\" gradientUnits=\"userSpaceOnUse\" cx=\"%2\" cy=\"%3\" r=\"%4\" fx=\"%5\" fy=\"%6\">%7</radialGradient>")
+        defs += "<radialGradient" + more + QString(" id=\"%1\" gradientUnits=\"userSpaceOnUse\" cx=\"%2\" cy=\"%3\" r=\"%4\" fx=\"%5\" fy=\"%6\">%7</radialGradient>")
                     .arg(id, num(r->center().x()), num(r->center().y()), num(r->radius()),
                          num(r->focalPoint().x()), num(r->focalPoint().y()), stops);
       } else {
         auto l = static_cast<const QLinearGradient *>(g);
-        defs += QString("<linearGradient id=\"%1\" gradientUnits=\"userSpaceOnUse\" x1=\"%2\" y1=\"%3\" x2=\"%4\" y2=\"%5\">%6</linearGradient>")
+        defs += "<linearGradient" + more + QString(" id=\"%1\" gradientUnits=\"userSpaceOnUse\" x1=\"%2\" y1=\"%3\" x2=\"%4\" y2=\"%5\">%6</linearGradient>")
                     .arg(id, num(l->start().x()), num(l->start().y()), num(l->finalStop().x()),
                          num(l->finalStop().y()), stops);
       }
@@ -776,10 +1064,16 @@ QByteArray VecDoc::write(QPointF &center, int decimals) const {
       out += QString(" %1-opacity=\"%2\"").arg(key, num(c.alphaF()));
     return out;
   };
-  auto matrix = [](const QTransform &m) {
-    return QString("matrix(%1 %2 %3 %4 %5 %6)")
-        .arg(m.m11(), 0, 'g', 8).arg(m.m12(), 0, 'g', 8).arg(m.m21(), 0, 'g', 8)
-        .arg(m.m22(), 0, 'g', 8).arg(m.dx(), 0, 'g', 8).arg(m.dy(), 0, 'g', 8);
+  auto outline = [&](const VecItem &i) {
+    if (i.stroke.style() == Qt::NoPen)
+      return QString();
+    auto out = paint(i.stroke.brush(), "stroke") + QString(" stroke-width=\"%1\" stroke-linecap=\"%2\" stroke-linejoin=\"%3\"")
+                    .arg(num(i.stroke.widthF()),
+                         i.stroke.capStyle() == Qt::RoundCap ? "round" : i.stroke.capStyle() == Qt::SquareCap ? "square" : "butt",
+                         i.stroke.joinStyle() == Qt::RoundJoin ? "round" : i.stroke.joinStyle() == Qt::BevelJoin ? "bevel" : "miter");
+    if (i.stroke.joinStyle() == Qt::MiterJoin && std::fabs(i.stroke.miterLimit() - 2) > 1e-6)
+      out += QString(" stroke-miterlimit=\"%1\"").arg(num(i.stroke.miterLimit() * 2));
+    return out;
   };
   QVector<int> open;
   for (auto &i : items) {
@@ -807,22 +1101,17 @@ QByteArray VecDoc::write(QPointF &center, int decimals) const {
       body += "<path d=\"" + (decimals < 0 ? pathData(i.path) : shortPathData(i.path, decimals)) + "\"" + paint(i.fill, "fill");
       if (i.path.fillRule() == Qt::OddEvenFill)
         body += " fill-rule=\"evenodd\"";
-      if (i.stroke.style() != Qt::NoPen)
-        body += paint(i.stroke.brush(), "stroke") + QString(" stroke-width=\"%1\" stroke-linecap=\"%2\" stroke-linejoin=\"%3\"")
-                    .arg(num(i.stroke.widthF()),
-                         i.stroke.capStyle() == Qt::RoundCap ? "round" : i.stroke.capStyle() == Qt::SquareCap ? "square" : "butt",
-                         i.stroke.joinStyle() == Qt::RoundJoin ? "round" : i.stroke.joinStyle() == Qt::BevelJoin ? "bevel" : "miter");
-      body += opacity + "/>";
+      body += outline(i) + opacity + "/>";
     } else if (i.kind == VecItem::Text) {
       body += QString("<text transform=\"%1\" font-family=\"%2\" font-size=\"%3\"%4%5%6%7 xml:space=\"preserve\">")
                   .arg(matrix(i.matrix), i.family.toHtmlEscaped(), num(i.fontSize), paint(i.fill, "fill"),
-                       i.bold ? " font-weight=\"bold\"" : "", i.italic ? " font-style=\"italic\"" : "", opacity);
+                       i.bold ? " font-weight=\"bold\"" : "", i.italic ? " font-style=\"italic\"" : "", outline(i) + opacity);
       auto lines = i.text.split('\n');
       if (lines.size() == 1)
         body += i.text.toHtmlEscaped();
       else
         for (int k = 0; k < lines.size(); ++k)
-          body += QString("<tspan x=\"0\" y=\"%1\">%2</tspan>").arg(num(k * i.fontSize * 1.2)).arg(lines[k].toHtmlEscaped());
+          body += QString("<tspan x=\"0\" y=\"%1\">%2</tspan>").arg(num(k * i.lineHeight())).arg(lines[k].toHtmlEscaped());
       body += "</text>";
     } else {
       // Unwrap the original <svg> so that its contents scale with the group.
@@ -846,6 +1135,104 @@ QByteArray VecDoc::write(QPointF &center, int decimals) const {
       .arg(num(box.width()), num(box.height()), defs.isEmpty() ? "" : "<defs>" + defs + "</defs>",
            num(center.x()), num(center.y()), body)
       .toUtf8();
+}
+QByteArray readySvg(const QByteArray &svg) {
+  bool nested = svg.indexOf("<svg", svg.indexOf("<svg") + 4) > 0, blends = svg.contains("mix-blend-mode") && !svg.contains("comp-op");
+  static const QByteArray plain = "mix-blend-mode: normal";
+  if (blends && svg.count("mix-blend-mode") == svg.count(plain))
+    blends = false;
+  if (!nested && !blends)
+    return svg;
+  auto text = QString::fromUtf8(svg);
+  if (blends) {
+    static const QRegularExpression css("style=\"([^\"]*mix-blend-mode:\\s*([a-z-]+)[^\"]*)\"");
+    text.replace(css, "comp-op=\"\\2\" style=\"\\1\"");
+  }
+  if (!nested)
+    return text.toUtf8();
+  static const QRegularExpression tag("<(/?)svg\\b((?:[^>\"']|\"[^\"]*\"|'[^']*')*?)(/?)>"),
+      item("([\\w:-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')");
+  QString out;
+  qsizetype last = 0;
+  int depth = 0;
+  for (auto it = tag.globalMatch(text); it.hasNext();) {
+    auto m = it.next();
+    bool close = !m.captured(1).isEmpty(), empty = !m.captured(3).isEmpty();
+    if (close)
+      --depth;
+    if (depth > 0) {
+      out += QStringView(text).mid(last, m.capturedStart() - last);
+      last = m.capturedEnd();
+      if (close)
+        out += "</g>";
+      else {
+        QHash<QString, QString> a;
+        QString keep;
+        static const QSet<QString> own{"x", "y", "width", "height", "viewBox", "preserveAspectRatio", "version", "overflow", "enable-background"};
+        for (auto k = item.globalMatch(m.captured(2)); k.hasNext();) {
+          auto one = k.next();
+          auto name = one.captured(1);
+          a[name] = one.captured(2) + one.captured(3);
+          if (!own.contains(name) && name != "xmlns" && name != "id")
+            keep += " " + one.captured();
+        }
+        QTransform t;
+        t.translate(length(a["x"]), length(a["y"]));
+        auto box = a["viewBox"].simplified().replace(',', ' ').split(' ', Qt::SkipEmptyParts);
+        if (box.size() == 4 && box[2].toDouble() > 0 && box[3].toDouble() > 0) {
+          double bw = box[2].toDouble(), bh = box[3].toDouble();
+          double w = a["width"].endsWith('%') ? bw : length(a["width"], bw), h = a["height"].endsWith('%') ? bh : length(a["height"], bh);
+          double sx = w / bw, sy = h / bh;
+          auto how = a["preserveAspectRatio"];
+          if (!how.startsWith("none")) {
+            double k = how.contains("slice") ? qMax(sx, sy) : qMin(sx, sy);
+            double ax = how.contains("xMin") ? 0 : how.contains("xMax") ? 1 : .5, ay = how.contains("YMin") ? 0 : how.contains("YMax") ? 1 : .5;
+            t.translate((w - bw * k) * ax, (h - bh * k) * ay);
+            sx = sy = k;
+          }
+          t.scale(sx, sy);
+          t.translate(-box[0].toDouble(), -box[1].toDouble());
+        }
+        out += QString("<g transform=\"matrix(%1 %2 %3 %4 %5 %6)\"").arg(num(t.m11()), num(t.m12()), num(t.m21()), num(t.m22()), num(t.dx()), num(t.dy())) + keep + (empty ? "/>" : ">");
+      }
+    }
+    if (!close && !empty)
+      ++depth;
+  }
+  out += QStringView(text).mid(last);
+  return out.toUtf8();
+}
+SvgArt SvgArt::load(const QByteArray &data) {
+  SvgArt a;
+  auto r = std::make_shared<QSvgRenderer>();
+  r->setAspectRatioMode(Qt::KeepAspectRatio);
+  if (!r->load(readySvg(data)))
+    return a;
+  a.valid = true;
+  a.box = svgBox(data, *r);
+  a.doc = VecDoc::parse(data, {});
+  bool whole = std::all_of(a.doc.items.begin(), a.doc.items.end(), [](const VecItem &i) { return i.kind != VecItem::Raw || !i.picture.isNull(); });
+  if (!whole) {
+    r->setViewBox(a.box);
+    a.svg = r;
+    a.doc = {};
+  }
+  return a;
+}
+void SvgArt::render(QPainter &p, const QRectF &target) const {
+  if (!valid || box.isEmpty())
+    return;
+  if (svg) {
+    svg->render(&p, target);
+    return;
+  }
+  auto fit = box.size().scaled(target.size(), Qt::KeepAspectRatio);
+  p.save();
+  p.translate(target.center() - QPointF(fit.width(), fit.height()) / 2);
+  p.scale(fit.width() / box.width(), fit.height() / box.height());
+  p.translate(-box.topLeft());
+  doc.paint(p);
+  p.restore();
 }
 QRectF svgBox(const QByteArray &data, const QSvgRenderer &loaded) {
   QXmlStreamReader x(data);
