@@ -22,6 +22,7 @@ public:
   void clearCostume();
   std::function<QColor(QPoint)> sampler;
   std::function<QVector<Ghost>()> ghosts;
+  std::function<QStringList()> fonts; // of the project
 
 signals:
   void toolWanted(QString name); // a tool that works on many costumes
@@ -38,9 +39,13 @@ private:
   void setTool(const QString &tool);
   void refresh();
   void restyle();
-  void pickColor(bool outline);
+  void pickColor(int which); // fill, outline, second colour of fill and outline
+  QBrush brush(bool outline, const QRectF &box) const;
+  void buildOptions(QVBoxLayout *to);
+  void buildVectorTools(QBoxLayout *to);
+  void showOptions();
+  void adopt(const VecItem &item); // takes over its colours and font
   void convert();
-  void buildVectorMenu(QToolButton *button);
   void toolAction(const QString &what);
   QToolButton *action(QBoxLayout *to, const QString &icon, const QString &label,
                       std::function<void()> fn, bool vectorOnly = false);
@@ -58,7 +63,24 @@ private:
   QColor fill = QColor("#9966ff"), stroke = QColor("#000000");
   bool hasStroke = false;
   QToolButton *onion = nullptr, *snap = nullptr;
-  QString brush = "round"; // ribbon, circle, square, star, heart
+  struct Option {
+    QWidget *box;
+    std::function<bool(const QString &tool, bool vector)> when;
+  };
+  QVector<Option> options;
+  QWidget *optionRow = nullptr, *side = nullptr;
+  QColor fill2 = QColor("#ffffff"), stroke2 = QColor("#ffffff");
+  QComboBox *fillKind = nullptr, *strokeKind = nullptr, *family = nullptr; // kinds: solid, across, down, radial
+  QPushButton *fill2Button = nullptr, *stroke2Button = nullptr;
+  QSpinBox *smooth = nullptr, *corner = nullptr, *sides = nullptr, *spoke = nullptr;
+  QToolButton *bold = nullptr, *italic = nullptr, *shapeButton = nullptr;
+  QVector<QToolButton *> aligns, joins, caps;
+  int align = 0;
+  Qt::PenJoinStyle join = Qt::RoundJoin;
+  Qt::PenCapStyle cap = Qt::RoundCap;
+  bool hollow = false; // bitmap shapes without a filling
+  QString shapeName = "heart";
+  QString nib = "round"; // box, ribbon, circle, square, star, heart
   bool squareEraser = false;
   QSettings settings{"OctoWarp", "OctoWarp"};
 };
@@ -86,6 +108,13 @@ public:
   void finish(); // closes text entry and floating selections
   void taper();
   void outline(bool text);
+  void combine(const QString &how);
+  void center();
+  void bend(bool curved);
+  void restroke(); // joins and ends of the selection
+  void restyleText();
+  void blend(const QString &mode);
+  bool hasText() const;
   void loadGhosts();
   bool vector = true;
   QString tool = "select";
@@ -97,6 +126,7 @@ protected:
   void mouseReleaseEvent(QMouseEvent *e) override;
   void wheelEvent(QWheelEvent *e) override;
   void keyPressEvent(QKeyEvent *e) override;
+  void mouseDoubleClickEvent(QMouseEvent *e) override;
 
 private:
   static constexpr double res = 2; // bitmap pixels per stage unit
@@ -108,7 +138,12 @@ private:
   QSet<int> withGroup(int index) const;
   QRectF selectionBox() const;
   QVector<QPointF> handles(const QRectF &box) const; // screen positions
-  QPen strokePen() const;
+  QPen strokePen(const QRectF &box = {}) const;
+  QPen linePen(const QRectF &box = {}) const; // for things that are only a line
+  QVector<QPointF> stroke() const; // the drawn trail, smoothed
+  QPainterPath penPath(bool closed, bool hover) const;
+  void finishPen(bool closed);
+  bool addPoint(QPointF at);
   QPointF toPixel(QPointF doc) const { return doc * res + QPointF(480, 360); }
   void floodFill(QPoint at);
   void dropFloating();
@@ -125,12 +160,13 @@ private:
   double zoom = 1;
   QPointF pan;
   int mode = 0; // drag state
-  enum { None, Marquee, Move, Scale, Rotate, Draw, Node, Pan, FloatMove };
+  enum { None, Marquee, Move, Scale, Rotate, Draw, Node, Pan, FloatMove, PenDrag };
   int handle = -1, node = -1;
   QPointF start, last;
   VecDoc before;
   QRectF startBox;
   QVector<QPointF> trail;
+  QVector<QPair<QPointF, QPointF>> pen; // points and the handles that leave them
   QImage beforeImage;
   bool shift = false, changed = false, fitting = false, converting = false;
   QImage floating;

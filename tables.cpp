@@ -292,6 +292,102 @@ void addTablePrimitives(QHash<QString, PrimDef> &t) {
       return !x ? QString() : a[1].str() == "JSON" ? QString::fromUtf8(QJsonDocument(x->json()).toJson(QJsonDocument::Compact)) : x->csv();
     }, {"TABLE", "FORMAT"}};
   t["table_load"] = {DO { if (auto x = tableAt(c, a[0])) x->load(a[1].str()); return {}; }, {"TABLE", "TEXT"}};
+  t["table_arrange"] = {DO {
+      auto x = tableAt(c, a[0]);
+      if (!x)
+        return {};
+      bool mix = a[1].str() == "shuffle";
+      for (int r = mix ? x->rows - 1 : x->rows / 2 - 1; r >= 0; --r)
+        if (int o = mix ? QRandomGenerator::global()->bounded(r + 1) : x->rows - 1 - r; o != r)
+          for (int k = 0; k < x->cols; ++k)
+            std::swap(x->at(r, k), x->at(o, k));
+      return {};
+    }, {"TABLE", "HOW"}};
+  t["table_swaprows"] = {DO {
+      auto x = tableAt(c, a[0]);
+      int r = x ? place(a[1], x->rows) : -1, o = x ? place(a[2], x->rows) : -1;
+      if (r >= 0 && o >= 0 && r != o)
+        for (int k = 0; k < x->cols; ++k)
+          std::swap(x->at(r, k), x->at(o, k));
+      return {};
+    }, {"TABLE", "ROW", "OTHER"}};
+  t["table_replace"] = {DO {
+      if (auto x = tableAt(c, a[0]))
+        for (auto &v : x->cells)
+          if (Value::compare(v, a[1]) == 0)
+            v = a[2];
+      return {};
+    }, {"TABLE", "VALUE", "NEW"}};
+  t["table_clear"] = {DO { if (auto x = tableAt(c, a[0])) x->resize(0, x->cols); return {}; }, {"TABLE"}};
+  t["table_copy"] = {DO {
+      auto x = tableAt(c, a[0]), from = tableAt(c, a[1]);
+      if (x && from && x != from) {
+        x->rows = from->rows;
+        x->cols = from->cols;
+        x->cells = from->cells;
+      }
+      return {};
+    }, {"TABLE", "FROM"}};
+  t["table_count"] = {DO {
+      auto x = tableAt(c, a[0]);
+      return x ? int(std::count_if(x->cells.begin(), x->cells.end(), [&](auto &v) { return Value::compare(v, a[1]) == 0; })) : 0;
+    }, {"TABLE", "VALUE"}};
+  // The first row can hold the names of the columns.
+  t["table_header"] = {DO {
+      auto x = tableAt(c, a[0]);
+      for (int k = 0; x && x->rows && k < x->cols; ++k)
+        if (Value::compare(x->at(0, k), a[1]) == 0)
+          return k + 1;
+      return 0;
+    }, {"TABLE", "NAME"}};
+  t["table_lookup"] = {DO {
+      auto x = tableAt(c, a[0]);
+      if (int r = x ? place(a[1], x->rows) : -1; r >= 0)
+        for (int k = 0; k < x->cols; ++k)
+          if (Value::compare(x->at(0, k), a[2]) == 0)
+            return x->at(r, k);
+      return QString();
+    }, {"TABLE", "ROW", "NAME"}};
+  t["table_math"] = {DO {
+      auto x = tableAt(c, a[0]);
+      int k = x ? place(a[1], x->cols) : -1, n = 0;
+      double sum = 0, low = 0, high = 0;
+      for (int r = 0; k >= 0 && r < x->rows; ++r) {
+        auto &v = x->at(r, k);
+        double d = v.jsNum();
+        if (std::isnan(d) || v.isBlank())
+          continue; // names and empty cells
+        low = n ? qMin(low, d) : d;
+        high = n ? qMax(high, d) : d;
+        sum += d;
+        ++n;
+      }
+      auto how = a[2].str();
+      return how == "sum" ? sum : how == "smallest" ? low : how == "largest" ? high : n ? sum / n : 0;
+    }, {"TABLE", "COLUMN", "HOW"}};
+  t["table_empty"] = {DO {
+      auto x = tableAt(c, a[0]);
+      return !x || std::all_of(x->cells.begin(), x->cells.end(), [](auto &v) { return v.str().isEmpty(); });
+    }, {"TABLE"}};
+  t["table_columntolist"] = {DO {
+      auto x = tableAt(c, a[0]);
+      auto l = listAt(c, a[2]);
+      if (int k = x ? place(a[1], x->cols) : -1; k >= 0 && l) {
+        l->items.clear();
+        for (int r = 0; r < x->rows; ++r)
+          l->items.push_back(x->at(r, k));
+        ++l->revision;
+      }
+      return {};
+    }, {"TABLE", "COLUMN", "LIST"}};
+  t["table_listtocolumn"] = {DO {
+      auto x = tableAt(c, a[0]);
+      auto l = listAt(c, a[2]);
+      if (int k = x ? place(a[1], x->cols) : -1; k >= 0 && l)
+        for (int r = 0; r < x->rows; ++r)
+          x->at(r, k) = r < int(l->items.size()) ? l->items[size_t(r)] : Value(QString());
+      return {};
+    }, {"TABLE", "COLUMN", "LIST"}};
   t["table_show"] = {DO { c.vm.showMonitor(a[0].str(), true); return {}; }, {"#id"}};
   t["table_hide"] = {DO { c.vm.showMonitor(a[0].str(), false); return {}; }, {"#id"}};
 }
@@ -431,6 +527,14 @@ static const Korean texts{
     {"Add column", "열 추가"},
     {"Delete row", "행 삭제"},
     {"Delete column", "열 삭제"},
+    {"rows", "행"},
+    {"columns", "열"},
+    {"reverse", "거꾸로 하기"},
+    {"shuffle", "섞기"},
+    {"sum", "합계"},
+    {"average", "평균"},
+    {"smallest", "최솟값"},
+    {"largest", "최댓값"},
     {"ascending", "오름차순"},
     {"descending", "내림차순"},
     {"Search variables, lists and tables", "변수, 리스트, 테이블 찾기"},

@@ -296,6 +296,8 @@ c data_hidelist hide list [LIST:$lists]
 )";
 const char *tableLines = R"(
 .r table_contents [TABLE:$tables]
+c table_foreach for each [VARIABLE:$vars] in [PART:rows|columns] of [TABLE:$tables] {SUBSTACK:s}
+-
 c table_set set row {ROW:i=1} column {COLUMN:i=1} of [TABLE:$tables] to {VALUE:t=thing}
 c table_change change row {ROW:i=1} column {COLUMN:i=1} of [TABLE:$tables] by {VALUE:n=1}
 r table_get row {ROW:i=1} column {COLUMN:i=1} of [TABLE:$tables]
@@ -309,14 +311,26 @@ c table_deletecolumn delete column {COLUMN:i=1} of [TABLE:$tables]
 c table_resize set size of [TABLE:$tables] to {ROWS:w=3} rows and {COLUMNS:w=3} columns
 c table_fill fill [TABLE:$tables] with {VALUE:t=0}
 c table_sort sort [TABLE:$tables] by column {COLUMN:i=1} [ORDER:ascending|descending]
+c table_arrange [HOW:reverse|shuffle] rows of [TABLE:$tables]
+c table_swaprows swap rows {ROW:i=1} and {OTHER:i=2} of [TABLE:$tables]
+c table_replace replace all {VALUE:t=thing} in [TABLE:$tables] with {NEW:t=0}
+c table_clear delete all of [TABLE:$tables]
+c table_copy copy [FROM:$tables] to [TABLE:$tables]
 -
 r table_rows rows of [TABLE:$tables]
 r table_columns columns of [TABLE:$tables]
 r table_find row # of {VALUE:t=thing} in column {COLUMN:i=1} of [TABLE:$tables]
 b table_contains [TABLE:$tables] contains {VALUE:t=thing} ?
+r table_count number of {VALUE:t=thing} in [TABLE:$tables]
+r table_header column # named {NAME:t=name} in [TABLE:$tables]
+r table_lookup {NAME:t=name} of row {ROW:i=2} of [TABLE:$tables]
+r table_math [HOW:sum|average|smallest|largest] of column {COLUMN:i=1} of [TABLE:$tables]
+b table_empty [TABLE:$tables] is empty?
 -
 c table_rowtolist copy row {ROW:i=1} of [TABLE:$tables] to [LIST:$lists]
 c table_listtorow set row {ROW:i=1} of [TABLE:$tables] to [LIST:$lists]
+c table_columntolist copy column {COLUMN:i=1} of [TABLE:$tables] to [LIST:$lists]
+c table_listtocolumn set column {COLUMN:i=1} of [TABLE:$tables] to [LIST:$lists]
 r table_text [TABLE:$tables] as [FORMAT:CSV|JSON]
 c table_load set [TABLE:$tables] from text {TEXT:t=1,2}
 -
@@ -476,6 +490,7 @@ void setup() {
   add("data", "Variables", "#ff8c1a", dataLines);
   add("list", "Lists", "#ff661a", listLines);
   add("table", "Tables", "#0fa3a3", tableLines);
+  add("vectortools", "Vector Optimizer", "#5b6ee1", "");
   add("procedures", "My Blocks", "#ff6680", moreLines);
   add("pen", "Pen", "#0fbd8c", penLines, true);
   add("music", "Music", "#0fbd8c", musicLines, true);

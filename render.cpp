@@ -15,6 +15,10 @@ void Costume::load(Assets &assets) {
     if (vector) {
       svg = std::make_shared<QSvgRenderer>();
       svg->setAspectRatioMode(Qt::KeepAspectRatio);
+      if (data.contains("mix-blend-mode") && !data.contains("comp-op")) {
+        static const QRegularExpression css("style=\"([^\"]*mix-blend-mode:\\s*([a-z-]+)[^\"]*)\"");
+        data = QString::fromUtf8(data).replace(css, "comp-op=\"\\2\" style=\"\\1\"").toUtf8();
+      }
       if (!svg->load(data)) {
         svg.reset();
         return;

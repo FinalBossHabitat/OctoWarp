@@ -218,8 +218,13 @@ struct Compiler {
       put(Op::Yield);
       put(Op::Jump, top);
       patch(test);
-    } else if (op == "control_for_each") {
-      input(b, "VALUE");
+    } else if (op == "control_for_each" || op == "table_foreach") {
+      if (op == "table_foreach") {
+        auto size = b;
+        size["opcode"] = field(b, "PART") == "columns" ? "table_columns" : "table_rows";
+        primitive(id, size);
+      } else
+        input(b, "VALUE");
       put(Op::ForEachInit);
       int top = here();
       int test = put(Op::ForEach);

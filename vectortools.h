@@ -15,7 +15,11 @@ QStringList svgFonts(const QByteArray &svg);
 QPainterPath ribbon(const QVector<QPointF> &points, const QVector<double> &half);
 QPainterPath flatNib(const QVector<QPointF> &trail, double width);
 QPainterPath stamps(const QVector<QPointF> &trail, double width, const QString &shape);
+QVector<QPointF> smoothed(QVector<QPointF> points, int amount);
 QPainterPath squareSweep(const QVector<QPointF> &trail, double width);
+// Ready-made drawings for the shapes tool, by group.
+const QVector<QPair<QString, QStringList>> &shapeGroups();
+QPainterPath shapeArt(const QString &name);
 void outlineLines(QVector<VecItem> &items, QSet<int> &selected);
 void outlineText(QVector<VecItem> &items, const QSet<int> &selected);
 bool editWidths(QWidget *parent, VecItem &item);

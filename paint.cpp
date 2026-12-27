@@ -111,8 +111,8 @@ PaintEditor::PaintEditor(QWidget *parent) : QWidget(parent) {
   width->setAccessibleName(T("Line width"));
   width->setToolTip(T("Line width"));
   two->addWidget(width);
-  connect(fillButton, &QPushButton::clicked, this, [this] { pickColor(false); });
-  connect(strokeButton, &QPushButton::clicked, this, [this] { pickColor(true); });
+  connect(fillButton, &QPushButton::clicked, this, [this] { pickColor(0); });
+  connect(strokeButton, &QPushButton::clicked, this, [this] { pickColor(1); });
   connect(width, &QSpinBox::valueChanged, this, [this] {
     if (canvas->tool == "select" || canvas->tool == "reshape")
       canvas->applyStroke();
@@ -126,6 +126,7 @@ PaintEditor::PaintEditor(QWidget *parent) : QWidget(parent) {
   action(two, "fliph", T("Flip Horizontal"), [this] { canvas->flip(true); });
   action(two, "flipv", T("Flip Vertical"), [this] { canvas->flip(false); });
   two->addStretch();
+  buildOptions(l);
   auto main = new QHBoxLayout;
   main->setSpacing(12);
   l->addLayout(main, 1);
@@ -134,8 +135,8 @@ PaintEditor::PaintEditor(QWidget *parent) : QWidget(parent) {
   int n = 0;
   auto exclusive = new QButtonGroup(this);
   for (auto [key, label] : {std::pair{"select", T("Select")}, {"reshape", T("Reshape")}, {"brush", T("Brush")},
-                            {"eraser", T("Eraser")}, {"fill", T("Fill")}, {"text", T("Text")}, {"line", T("Line")},
-                            {"circle", T("Circle")}, {"rect", T("Rectangle")}}) {
+                            {"eraser", T("Eraser")}, {"pen", T("Pen")}, {"fill", T("Fill")}, {"text", T("Text")}, {"line", T("Line")},
+                            {"circle", T("Circle")}, {"rect", T("Rectangle")}, {"polygon", T("Polygon and star")}, {"shapes", T("Shapes")}, {"arrow", T("Arrow")}}) {
     auto b = new QToolButton;
     b->setCheckable(true);
     b->setFixedSize(40, 40);
@@ -146,7 +147,7 @@ PaintEditor::PaintEditor(QWidget *parent) : QWidget(parent) {
     connect(b, &QToolButton::clicked, this, [this, k = QString(key)] { setTool(k); });
     exclusive->addButton(b);
     tools[key] = b;
-    icons[b] = key;
+    icons[b] = key == QString("pen") ? "penpoint" : key;
     grid->addWidget(b, n / 2, n % 2);
     ++n;
   }
@@ -165,19 +166,8 @@ PaintEditor::PaintEditor(QWidget *parent) : QWidget(parent) {
     refresh();
   });
   foot->addWidget(convertButton);
-  if (addonOn("vector-tools")) {
-    auto b = new QToolButton;
-    b->setText(T("Vector tools"));
-    b->setToolTip(T("Vector tools"));
-    b->setObjectName("toolMenu");
-    b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    b->setPopupMode(QToolButton::InstantPopup);
-    b->setIconSize({20, 20});
-    b->setFocusPolicy(Qt::NoFocus);
-    icons[b] = "vector";
-    buildVectorMenu(b);
-    foot->addWidget(b);
-  }
+  if (addonOn("vector-tools"))
+    buildVectorTools(main);
   foot->addStretch();
   auto toggle = [&](const char *addon, const char *setting, const QString &art, const QString &label) -> QToolButton * {
     if (!addonOn(addon))
@@ -218,50 +208,337 @@ void PaintEditor::resizeEvent(QResizeEvent *e) { compactTools(this, e->size().wi
   bool narrow = e->size().width() < 520;
   convertButton->setProperty("narrow", narrow);
   width->setFixedWidth(narrow ? 44 : 64);
-  if (auto b = findChild<QToolButton *>("toolMenu"))
-    b->setToolButtonStyle(narrow ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon),
-        b->setStyleSheet(narrow ? "padding:4px;" : "");
   refresh();
 }
-void PaintEditor::buildVectorMenu(QToolButton *button) {
-  auto menu = new QMenu(button);
-  button->setMenu(menu);
-  connect(menu, &QMenu::aboutToShow, this, [this, menu] {
-    menu->clear();
-    auto add = [this](QMenu *m, const QString &label, const QString &what, bool on = true) {
-      auto a = m->addAction(label, this, [this, what] { toolAction(what); });
-      a->setEnabled(on);
-      return a;
-    };
-    bool v = canvas->vector;
-    add(menu, T("Optimize costumes") + "...", "optimize");
-    add(menu, T("Resize costumes") + "...", "resize");
-    add(menu, T("Adjust colors") + "...", "recolor");
-    add(menu, T("Change font") + "...", "font");
-    menu->addSeparator();
-    add(menu, T("Line widths") + "...", "widths", v);
-    add(menu, T("Turn lines into shapes"), "outline", v);
-    add(menu, T("Turn text into shapes"), "textshape", v);
-    menu->addSeparator();
-    auto brushes = menu->addMenu(T("Brush shape"));
-    brushes->setEnabled(v);
-    for (auto [key, label] : {std::pair{"round", "Round brush"}, {"ribbon", "Ribbon"}, {"circle", "Circles"}, {"square", "Squares"}, {"star", "Stars"}, {"heart", "Hearts"}}) {
-      auto a = add(brushes, T(label), QString("brush:") + key);
-      a->setCheckable(true);
-      a->setChecked(brush == key);
+// ---------------------------------------------------------------- options
+
+QBrush PaintEditor::brush(bool outline, const QRectF &box) const {
+  auto a = outline ? stroke : fill, b = outline ? stroke2 : fill2;
+  int kind = (outline ? strokeKind : fillKind)->currentIndex();
+  if (!kind || box.isNull())
+    return a.alpha() ? QBrush(a) : QBrush(Qt::NoBrush);
+  auto c = box.center();
+  QGradientStops stops{{0, a}, {1, b}};
+  if (kind == 3) {
+    QRadialGradient g(c, qMax(1., qMax(box.width(), box.height()) / 2), c);
+    g.setStops(stops);
+    return g;
+  }
+  QLinearGradient g = kind == 1 ? QLinearGradient(box.left(), c.y(), qMax(box.right(), box.left() + 1), c.y())
+                                : QLinearGradient(c.x(), box.top(), c.x(), qMax(box.bottom(), box.top() + 1));
+  g.setStops(stops);
+  return g;
+}
+void PaintEditor::adopt(const VecItem &item) {
+  auto take = [](const QBrush &b, QColor &one, QColor &two, QComboBox *kind) {
+    QSignalBlocker quiet(kind);
+    auto g = b.gradient();
+    if (!g || g->stops().isEmpty()) {
+      one = b.color();
+      kind->setCurrentIndex(0);
+      return;
     }
-    auto square = add(menu, T("Square eraser"), "eraser");
-    square->setCheckable(true);
-    square->setChecked(squareEraser);
-    auto colors = menu->addMenu(T("Canvas color"));
-    auto now = settings.value("canvas").toString();
-    for (auto [key, label] : {std::pair{"", "Same as the theme"}, {"#ffffff", "White"}}) {
-      auto a = add(colors, T(label), QString("canvas:") + key);
-      a->setCheckable(true);
-      a->setChecked(now == key);
+    one = g->stops().first().second;
+    two = g->stops().last().second;
+    int k = 3;
+    if (g->type() == QGradient::LinearGradient) {
+      auto d = static_cast<const QLinearGradient *>(g)->finalStop() - static_cast<const QLinearGradient *>(g)->start();
+      k = std::fabs(d.x()) >= std::fabs(d.y()) ? 1 : 2;
     }
-    add(colors, T("Choose a color..."), "canvas:?");
+    kind->setCurrentIndex(k);
+  };
+  if (item.kind != VecItem::Raw && item.fill.style() != Qt::NoBrush)
+    take(item.fill, fill, fill2, fillKind);
+  if (item.kind == VecItem::Path && item.stroke.style() != Qt::NoPen) {
+    take(item.stroke.brush(), stroke, stroke2, strokeKind);
+    hasStroke = true;
+    join = item.stroke.joinStyle();
+    cap = item.stroke.capStyle();
+    QSignalBlocker lock(width);
+    width->setValue(int(std::round(item.stroke.widthF())));
+  }
+  if (item.kind == VecItem::Text) {
+    QSignalBlocker quiet(family);
+    if (family->findData(item.family) < 0)
+      family->addItem(item.family, item.family);
+    family->setCurrentIndex(family->findData(item.family));
+    bold->setChecked(item.bold);
+    italic->setChecked(item.italic);
+    align = item.align;
+  }
+  showOptions();
+  restyle();
+}
+void PaintEditor::showOptions() {
+  for (auto &o : options)
+    o.box->setVisible(o.when(canvas->tool, canvas->vector));
+  fill2Button->setVisible(fillKind->currentIndex());
+  stroke2Button->setVisible(strokeKind->currentIndex());
+  for (int i = 0; i < 3; ++i) {
+    aligns[i]->setChecked(i == align);
+    joins[i]->setChecked(joins[i]->property("value").toInt() == int(join));
+  }
+  for (auto b : caps)
+    b->setChecked((b->property("value").toInt() == int(Qt::RoundCap)) == (cap == Qt::RoundCap));
+}
+void PaintEditor::buildOptions(QVBoxLayout *to) {
+  optionRow = new QWidget;
+  optionRow->setMinimumHeight(34);
+  auto flow = new FlowLayout(optionRow, 8);
+  auto fit = optionRow->sizePolicy();
+  fit.setHeightForWidth(true);
+  optionRow->setSizePolicy(fit);
+  to->addWidget(optionRow);
+  using When = std::function<bool(const QString &, bool)>;
+  auto box = [&](const QString &label, const When &when) {
+    auto w = new QWidget;
+    auto l = new QHBoxLayout(w);
+    l->setContentsMargins(0, 0, 0, 0);
+    l->setSpacing(4);
+    if (!label.isEmpty()) {
+      auto h = new QLabel(label);
+      h->setObjectName("head");
+      l->addWidget(h);
+    }
+    flow->addWidget(w);
+    options << Option{w, when};
+    return l;
+  };
+  auto in = [](const QString &names) { // tools of vector and bitmap costumes
+    return [list = names.split(' ')](const QString &t, bool) { return list.contains(t); };
+  };
+  auto small = [&](QBoxLayout *l, const QString &art, const QString &tip, bool check, const std::function<void()> &fn) {
+    auto b = new QToolButton;
+    b->setFixedSize(30, 30);
+    b->setIconSize({18, 18});
+    b->setToolTip(tip);
+    b->setAccessibleName(tip);
+    b->setFocusPolicy(Qt::NoFocus);
+    b->setCheckable(check);
+    icons[b] = art;
+    connect(b, &QToolButton::clicked, this, [this, fn] {
+      fn();
+      showOptions();
+      restyle();
+    });
+    l->addWidget(b);
+    return b;
+  };
+  auto number = [&](QBoxLayout *l, const QString &tip, int from, int upTo, int value) {
+    auto n = new QSpinBox;
+    n->setRange(from, upTo);
+    n->setValue(value);
+    n->setFixedWidth(56);
+    n->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    n->setAccessibleName(tip);
+    n->setToolTip(tip);
+    connect(n, &QSpinBox::valueChanged, canvas, [this] { canvas->update(); });
+    l->addWidget(n);
+    return n;
+  };
+  auto choice = [&](QBoxLayout *l, const QString &tip, const QStringList &names) {
+    auto c = new QComboBox;
+    c->addItems(names);
+    c->setAccessibleName(tip);
+    c->setToolTip(tip);
+    c->setFocusPolicy(Qt::NoFocus);
+    l->addWidget(c);
+    return c;
+  };
+  auto swatch = [&](QBoxLayout *l, const QString &tip, int which) {
+    auto b = new QPushButton;
+    b->setFixedSize(40, 30);
+    b->setToolTip(tip);
+    b->setAccessibleName(tip);
+    b->setFocusPolicy(Qt::NoFocus);
+    connect(b, &QPushButton::clicked, this, [this, which] { pickColor(which); });
+    l->addWidget(b);
+    return b;
+  };
+  // Combining shapes
+  auto l = box({}, [](const QString &t, bool v) { return v && t == "select"; });
+  for (auto [key, label] : {std::pair{"merge", "Merge"}, {"mask", "Mask"}, {"subtract", "Subtract"}, {"exclude", "Exclude"}})
+    small(l, key, T(label), false, [this, k = QString(key)] { canvas->combine(k); });
+  small(l, "center", T("Center"), false, [this] { canvas->center(); });
+  // Points
+  l = box({}, [](const QString &t, bool v) { return v && t == "reshape"; });
+  small(l, "curved", T("Curved"), false, [this] { canvas->bend(true); });
+  small(l, "pointed", T("Pointed"), false, [this] { canvas->bend(false); });
+  // Brush and eraser
+  l = box({}, in("brush"));
+  auto brushes = choice(l, T("Brush shape"), {});
+  for (auto [key, label] : {std::pair{"round", "Round brush"}, {"box", "Square brush"}, {"ribbon", "Ribbon"}, {"circle", "Circles"}, {"square", "Squares"}, {"star", "Stars"}, {"heart", "Hearts"}})
+    brushes->addItem(T(label), key);
+  connect(brushes, &QComboBox::currentIndexChanged, this, [this, brushes] { nib = brushes->currentData().toString(); });
+  l = box({}, in("eraser"));
+  auto erasers = choice(l, T("Eraser shape"), {T("Round eraser"), T("Square eraser")});
+  connect(erasers, &QComboBox::currentIndexChanged, this, [this](int i) { squareEraser = i; });
+  l = box(T("Smoothing"), in("brush eraser"));
+  smooth = number(l, T("Smoothing"), 0, 100, 4);
+  // Shapes
+  l = box(T("Corner size"), in("rect"));
+  corner = number(l, T("Corner size"), 0, 200, 0);
+  l = box(T("Sides"), in("polygon"));
+  sides = number(l, T("Sides"), 3, 60, 5);
+  l = box(T("Spoke ratio"), in("polygon"));
+  spoke = number(l, T("Spoke ratio"), 5, 100, 100);
+  spoke->setSuffix("%");
+  spoke->setFixedWidth(70);
+  l = box({}, in("shapes"));
+  shapeButton = new QToolButton;
+  shapeButton->setObjectName("toolMenu");
+  shapeButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  shapeButton->setPopupMode(QToolButton::InstantPopup);
+  shapeButton->setText(T("Choose a shape"));
+  shapeButton->setIconSize({22, 22});
+  shapeButton->setFocusPolicy(Qt::NoFocus);
+  l->addWidget(shapeButton);
+  auto art = [](const QString &name) {
+    QPixmap pm(56, 56);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    auto path = shapeArt(name);
+    auto b = path.boundingRect();
+    double k = 48 / qMax(b.width(), b.height());
+    p.translate(28, 28);
+    p.scale(k, k);
+    p.translate(-b.center());
+    p.fillPath(path, theme().accent);
+    return QIcon(pm);
+  };
+  auto menu = new QMenu(shapeButton);
+  shapeButton->setMenu(menu);
+  connect(menu, &QMenu::aboutToShow, this, [this, menu, art] {
+    if (!menu->isEmpty())
+      return;
+    auto sheet = new QWidget;
+    auto rows = new QVBoxLayout(sheet);
+    for (auto &[title, names] : shapeGroups()) {
+      auto h = new QLabel(T(title));
+      h->setObjectName("head");
+      rows->addWidget(h);
+      auto grid = new QGridLayout;
+      grid->setSpacing(4);
+      rows->addLayout(grid);
+      int n = 0;
+      for (auto &name : names) {
+        auto b = new QToolButton;
+        b->setFixedSize(38, 38);
+        b->setIconSize({28, 28});
+        b->setIcon(art(name));
+        connect(b, &QToolButton::clicked, this, [this, menu, art, name] {
+          shapeName = name;
+          shapeButton->setIcon(art(name));
+          menu->close();
+        });
+        grid->addWidget(b, n / 8, n % 8);
+        ++n;
+      }
+      grid->setColumnStretch(8, 1);
+    }
+    auto a = new QWidgetAction(menu);
+    a->setDefaultWidget(sheet);
+    menu->addAction(a);
   });
+  shapeButton->setIcon(art(shapeName));
+  l = box({}, [](const QString &t, bool v) { return !v && QStringList{"circle", "rect", "polygon", "shapes", "arrow"}.contains(t); });
+  auto filling = choice(l, T("Shape style"), {T("Filled"), T("Outlined")});
+  connect(filling, &QComboBox::currentIndexChanged, this, [this](int i) { hollow = i; });
+  // Text
+  When text = [this](const QString &t, bool) { return t == "text" || (t == "select" && canvas->hasText()); };
+  l = box({}, text);
+  family = choice(l, T("Font"), {});
+  family->setFixedWidth(150);
+  family->setMaxVisibleItems(16);
+  for (auto f : {"Sans Serif", "Serif", "Handwriting", "Marker", "Curly", "Pixel"})
+    family->addItem(T(f), QString(f));
+  for (auto &f : QFontDatabase::families())
+    if (!QFontDatabase::isPrivateFamily(f) && family->findData(f) < 0)
+      family->addItem(f, f);
+  connect(family, &QComboBox::activated, this, [this] { canvas->restyleText(); });
+  bold = small(l, "bold", T("Bold"), true, [this] { canvas->restyleText(); });
+  italic = small(l, "italic", T("Italic"), true, [this] { canvas->restyleText(); });
+  l = box({}, text);
+  int side_ = 0;
+  for (auto [key, label] : {std::pair{"alignleft", "Align left"}, {"aligncenter", "Align center"}, {"alignright", "Align right"}}) {
+    aligns << small(l, key, T(label), true, [this, side_] {
+      align = side_;
+      canvas->restyleText();
+    });
+    ++side_;
+  }
+  // Gradients
+  const QStringList kinds{T("Solid"), T("Left to right"), T("Top to bottom"), T("From the center")};
+  When filled = [](const QString &t, bool v) {
+    return QStringList{"fill", "circle", "rect", "polygon", "shapes", "arrow"}.contains(t) ? v || t != "fill" : v && (t == "select" || t == "pen");
+  };
+  l = box(T("Fill"), filled);
+  fillKind = choice(l, T("Fill style"), kinds);
+  fill2Button = swatch(l, T("Second color"), 2);
+  l = box(T("Outline"), [this](const QString &t, bool v) {
+    return v && hasStroke && QStringList{"select", "circle", "rect", "polygon", "shapes", "arrow", "pen", "line"}.contains(t);
+  });
+  strokeKind = choice(l, T("Outline style"), kinds);
+  stroke2Button = swatch(l, T("Second color"), 3);
+  connect(fillKind, &QComboBox::activated, this, [this] { showOptions(); canvas->applyFill(); });
+  connect(strokeKind, &QComboBox::activated, this, [this] { showOptions(); canvas->applyStroke(); });
+  // Corners and ends of lines
+  When lines = [](const QString &t, bool v) { return t == "line" || (v && (t == "reshape" || t == "pen")); };
+  l = box({}, lines);
+  for (auto [key, label, value] : {std::tuple{"joinmiter", "Spiked corners", Qt::MiterJoin}, {"joinround", "Rounded corners", Qt::RoundJoin}, {"joinbevel", "Beveled corners", Qt::BevelJoin}}) {
+    joins << small(l, key, T(label), true, [this, value = value] {
+      join = value;
+      canvas->restroke();
+    });
+    joins.last()->setProperty("value", int(value));
+  }
+  l = box({}, lines);
+  for (auto [key, label, value] : {std::tuple{"capround", "Rounded ends", Qt::RoundCap}, {"capflat", "Squared ends", Qt::FlatCap}}) {
+    caps << small(l, key, T(label), true, [this, value = value] {
+      cap = value;
+      canvas->restroke();
+    });
+    caps.last()->setProperty("value", int(value));
+  }
+  auto hint = new QLabel(T("Click to add points and drag to bend. Double-click to finish."));
+  hint->setObjectName("hint");
+  box({}, in("pen"))->addWidget(hint);
+}
+// The tools for vector costumes stand beside the canvas.
+void PaintEditor::buildVectorTools(QBoxLayout *to) {
+  side = new QWidget;
+  auto l = new QVBoxLayout(side);
+  l->setContentsMargins(0, 0, 0, 0);
+  l->setSpacing(2);
+  to->addWidget(side);
+  auto add = [&](const QString &art, const QString &label, const QString &tip, const QString &what, bool vector) {
+    auto b = action(l, art, label, [this, what] { if (!what.isEmpty()) toolAction(what); }, vector);
+    b->setIconSize({18, 18});
+    b->setStatusTip(tip);
+    b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    return b;
+  };
+  add("optimize", T("Optimize"), T("Optimize costumes"), "optimize", false);
+  add("resize", T("Resize"), T("Resize costumes"), "resize", false);
+  add("colors", T("Colors"), T("Adjust colors"), "recolor", false);
+  add("text", T("Fonts"), T("Change font"), "font", false);
+  add("widths", T("Widths"), T("Line widths"), "widths", true);
+  add("outlineshape", T("Lines to shapes"), T("Turn lines into shapes"), "outline", true);
+  add("textshape", T("Text to shapes"), T("Turn text into shapes"), "textshape", true);
+  auto blend = add("blend", T("Blending"), T("Blend mode"), {}, true);
+  blend->setPopupMode(QToolButton::InstantPopup);
+  auto modes = new QMenu(blend);
+  blend->setMenu(modes);
+  for (auto [key, label] : {std::pair{"", "Normal"}, {"multiply", "Multiply"}, {"darken", "Darken"}, {"color-burn", "Color burn"}, {"screen", "Screen"}, {"lighten", "Lighten"}, {"color-dodge", "Color dodge"}, {"overlay", "Overlay"}, {"soft-light", "Soft light"}, {"hard-light", "Hard light"}, {"difference", "Difference"}, {"exclusion", "Exclusion"}})
+    modes->addAction(T(label), this, [this, k = QString(key)] { canvas->blend(k); });
+  auto page = add("canvas", T("Canvas color"), T("Canvas color"), {}, false);
+  page->setPopupMode(QToolButton::InstantPopup);
+  auto colors = new QMenu(page);
+  page->setMenu(colors);
+  for (auto [key, label] : {std::pair{"", "Same as the theme"}, {"#ffffff", "White"}, {"?", "Choose a color..."}})
+    colors->addAction(T(label), this, [this, k = QString("canvas:") + key] { toolAction(k); });
+  l->addStretch();
 }
 void PaintEditor::toolAction(const QString &what) {
   canvas->finish();
@@ -269,13 +546,7 @@ void PaintEditor::toolAction(const QString &what) {
     canvas->taper();
   else if (what == "outline" || what == "textshape")
     canvas->outline(what == "textshape");
-  else if (what.startsWith("brush:")) {
-    brush = what.mid(6);
-    setTool("brush");
-  } else if (what == "eraser") {
-    squareEraser = !squareEraser;
-    setTool("eraser");
-  } else if (what.startsWith("canvas:")) {
+  else if (what.startsWith("canvas:")) {
     auto c = what.mid(7);
     if (c == "?") {
       auto chosen = QColorDialog::getColor(QColor(settings.value("canvas", "#ffffff").toString()), this, T("Canvas color"));
@@ -312,10 +583,13 @@ void PaintEditor::restyle() {
   };
   paint(fillButton, fill, fill.alpha() == 0);
   paint(strokeButton, stroke, !hasStroke);
+  paint(fill2Button, fill2, fill2.alpha() == 0);
+  paint(stroke2Button, stroke2, stroke2.alpha() == 0);
 }
 void PaintEditor::setTool(const QString &t) {
   canvas->setTool(t);
   tools[t]->setChecked(true);
+  showOptions();
   restyle();
 }
 void PaintEditor::refresh() {
@@ -323,34 +597,35 @@ void PaintEditor::refresh() {
   for (auto b : vectorOnly)
     b->setVisible(v);
   tools["reshape"]->setVisible(v);
+  tools["pen"]->setVisible(v);
+  showOptions();
   auto label = v ? T("Convert to Bitmap") : T("Convert to Vector");
   convertButton->setText(convertButton->property("narrow").toBool() ? QString() : label);
   convertButton->setToolTip(label);
   convertButton->setAccessibleName(label);
   convertButton->setIcon(icon(v ? "bitmap" : "vector", Qt::white));
-  if (!v && canvas->tool == "reshape")
+  if (!v && (canvas->tool == "reshape" || canvas->tool == "pen"))
     setTool("select");
   restyle();
 }
-void PaintEditor::pickColor(bool outline) {
+void PaintEditor::pickColor(int which) {
   picker->disconnect(this);
-  connect(picker, &ColorPicker::picked, this, [this, outline](QColor c) {
-    if (outline) {
+  connect(picker, &ColorPicker::picked, this, [this, which](QColor c) {
+    if (which == 1) {
       hasStroke = c.alpha() > 0;
       if (hasStroke) {
         stroke = c;
         if (!width->value())
           width->setValue(4);
       }
-      canvas->applyStroke();
-    } else {
-      fill = c;
-      canvas->applyFill();
-    }
+    } else
+      (which == 0 ? fill : which == 2 ? fill2 : stroke2) = c;
+    which & 1 ? canvas->applyStroke() : canvas->applyFill();
+    showOptions();
     restyle();
   });
-  auto b = outline ? strokeButton : fillButton;
-  picker->open(outline ? stroke : fill, b->mapToGlobal(QPoint(0, b->height() + 6)), true);
+  auto b = std::array{fillButton, strokeButton, fill2Button, stroke2Button}[size_t(which)];
+  picker->open(std::array{fill, stroke, fill2, stroke2}[size_t(which)], b->mapToGlobal(QPoint(0, b->height() + 6)), true);
 }
 void PaintEditor::setCostume(const QString &n, const QByteArray &data, bool vector,
                              QPointF center, double resolution, bool fit) {
@@ -388,6 +663,7 @@ void PaintCanvas::load(const QByteArray &data, bool vec, QPointF center, double 
   if (entry)
     entry->deleteLater();
   floating = {};
+  pen.clear();
   mode = None;
   marquee = {};
   auto keep = selected;
@@ -448,6 +724,7 @@ void PaintCanvas::setTool(const QString &t) {
   update();
 }
 void PaintCanvas::finish() {
+  finishPen(false);
   if (auto f = std::exchange(finishEntry, nullptr))
     f();
   if (entry) {
@@ -456,11 +733,15 @@ void PaintCanvas::finish() {
   }
   dropFloating();
 }
-QPen PaintCanvas::strokePen() const {
+QPen PaintCanvas::strokePen(const QRectF &box) const {
   if (!ui->hasStroke || !ui->width->value())
     return Qt::NoPen;
-  return QPen(ui->stroke, ui->width->value(), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+  return QPen(ui->brush(true, box), ui->width->value(), Qt::SolidLine, ui->cap, ui->join);
 }
+QPen PaintCanvas::linePen(const QRectF &box) const {
+  return QPen(ui->hasStroke ? ui->brush(true, box) : QBrush(ui->fill), qMax(1, ui->width->value()), Qt::SolidLine, ui->cap, ui->join);
+}
+QVector<QPointF> PaintCanvas::stroke() const { return smoothed(trail, ui->smooth->value()); }
 int PaintCanvas::hit(QPointF p) const {
   double slack = 3 / scale();
   for (int i = int(doc.items.size()) - 1; i >= 0; --i) {
@@ -558,18 +839,38 @@ void PaintCanvas::paintEvent(QPaintEvent *) {
     spirits();
   if (mode == Draw && tool != "eraser" && vector) {
     VecItem i;
-    if (tool == "brush" && ui->brush != "round") {
+    if (tool == "brush" && ui->nib != "round") {
       p.setPen(Qt::NoPen);
       p.setBrush(ui->fill);
       p.drawPath(brushPath());
     } else if (tool == "brush") {
       p.setPen(QPen(ui->fill, qMax(1, ui->width->value()), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-      p.drawPolyline(trail.constData(), int(trail.size()));
+      auto points = stroke();
+      p.drawPolyline(points.constData(), int(points.size()));
     } else {
-      p.setPen(tool == "line" ? QPen(ui->hasStroke ? ui->stroke : ui->fill, qMax(1, ui->width->value()), Qt::SolidLine, Qt::RoundCap)
-                              : strokePen());
-      p.setBrush(tool == "line" ? QBrush(Qt::NoBrush) : QBrush(ui->fill));
-      p.drawPath(shape(start, last, shift));
+      auto path = shape(start, last, shift);
+      auto box = path.boundingRect();
+      p.setPen(tool == "line" ? linePen(box) : strokePen(box));
+      p.setBrush(tool == "line" ? QBrush(Qt::NoBrush) : ui->brush(false, box));
+      p.drawPath(path);
+    }
+  }
+  if (!pen.isEmpty()) {
+    auto path = penPath(false, mode != PenDrag);
+    p.setPen(linePen());
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(path);
+    QPen thin(QColor("#4c97ff"), 1.2);
+    thin.setCosmetic(true);
+    p.setPen(thin);
+    p.setBrush(Qt::white);
+    double r = 4 / scale();
+    for (auto &[at, out] : pen)
+      p.drawEllipse(at, r, r);
+    if (auto &[at, out] = pen.last(); at != out) {
+      p.drawLine(at * 2 - out, out);
+      p.drawEllipse(out, r * .7, r * .7);
+      p.drawEllipse(at * 2 - out, r * .7, r * .7);
     }
   }
   if (mode == Draw && tool == "eraser" && vector) {
@@ -627,15 +928,16 @@ void PaintCanvas::paintEvent(QPaintEvent *) {
 }
 QPainterPath PaintCanvas::brushPath() const {
   double w = qMax(1, ui->width->value());
-  return ui->brush == "ribbon" ? flatNib(trail, w) : stamps(trail, w, ui->brush);
+  return ui->nib == "ribbon" ? flatNib(stroke(), w) : ui->nib == "box" ? squareSweep(stroke(), w) : stamps(stroke(), w, ui->nib);
 }
 QPainterPath PaintCanvas::rubPath() const {
   double w = qMax(4, ui->width->value() * 3);
+  auto points = stroke();
   if (ui->squareEraser)
-    return squareSweep(trail, w);
+    return squareSweep(points, w);
   QPainterPath line;
-  line.moveTo(trail.first());
-  for (auto &q : trail)
+  line.moveTo(points.first());
+  for (auto &q : points)
     line.lineTo(q + QPointF(.001, 0));
   QPainterPathStroker s;
   s.setWidth(w);
@@ -742,7 +1044,7 @@ QPainterPath PaintCanvas::shape(QPointF a, QPointF b, bool constrain) const {
   QPainterPath p;
   auto d = b - a;
   if (constrain) {
-    if (tool == "line") {
+    if (tool == "line" || tool == "arrow") {
       double step = M_PI / 4, angle = std::round(std::atan2(d.y(), d.x()) / step) * step, len = std::hypot(d.x(), d.y());
       d = QPointF(std::cos(angle), std::sin(angle)) * len;
     } else {
@@ -750,13 +1052,47 @@ QPainterPath PaintCanvas::shape(QPointF a, QPointF b, bool constrain) const {
       d = {std::copysign(m, d.x()), std::copysign(m, d.y())};
     }
   }
+  auto r = QRectF(a, a + d).normalized();
   if (tool == "line") {
     p.moveTo(a);
     p.lineTo(a + d);
+  } else if (tool == "arrow") {
+    double len = std::hypot(d.x(), d.y()), half = qMax(1, ui->width->value()) / 2., head = qMin(len, half * 5 + 6);
+    if (len < .01)
+      return p;
+    QPointF along = d / len, side(-along.y(), along.x()), neck = a + along * (len - head);
+    double wing = half * 2.4 + 4;
+    p.addPolygon(QPolygonF({a + side * half, neck + side * half, neck + side * wing, a + d, neck - side * wing, neck - side * half, a - side * half}));
+    p.closeSubpath();
+  } else if (tool == "polygon") {
+    int n = ui->sides->value();
+    double inner = ui->spoke->value() / 100.;
+    bool star = inner < 1;
+    QPolygonF points;
+    for (int k = 0; k < (star ? 2 * n : n); ++k) {
+      double angle = (star ? k * M_PI : k * 2 * M_PI) / n - M_PI / 2, reach = star && k % 2 ? inner : 1;
+      points << QPointF(std::cos(angle), std::sin(angle)) * reach;
+    }
+    // The drawn area is filled whatever the number of sides.
+    auto box = points.boundingRect();
+    for (auto &q : points)
+      q = {r.x() + (q.x() - box.x()) / box.width() * r.width(), r.y() + (q.y() - box.y()) / box.height() * r.height()};
+    p.addPolygon(points);
+    p.closeSubpath();
+  } else if (tool == "shapes") {
+    p = shapeArt(ui->shapeName);
+    auto box = p.boundingRect();
+    QTransform t;
+    t.translate(r.x(), r.y());
+    t.scale(r.width() / box.width(), r.height() / box.height());
+    t.translate(-box.x(), -box.y());
+    p = t.map(p);
   } else if (tool == "circle")
-    p.addEllipse(QRectF(a, a + d).normalized());
+    p.addEllipse(r);
+  else if (double round = qMin<double>(ui->corner->value(), qMin(r.width(), r.height()) / 2); round > 0)
+    p.addRoundedRect(r, round, round);
   else
-    p.addRect(QRectF(a, a + d).normalized());
+    p.addRect(r);
   return p;
 }
 void PaintCanvas::mousePressEvent(QMouseEvent *e) {
@@ -810,16 +1146,7 @@ void PaintCanvas::mousePressEvent(QMouseEvent *e) {
       else if (!selected.contains(i))
         selected = shift ? selected + g : g;
       mode = Move;
-      auto &it = doc.items[i];
-      if (it.kind == VecItem::Path && it.fill.style() == Qt::SolidPattern)
-        ui->fill = it.fill.color();
-      if (it.stroke.style() != Qt::NoPen) {
-        ui->stroke = it.stroke.color();
-        ui->hasStroke = true;
-        QSignalBlocker lock(ui->width);
-        ui->width->setValue(int(std::round(it.stroke.widthF())));
-      }
-      ui->restyle();
+      ui->adopt(doc.items[i]);
     }
   } else if (tool == "reshape") {
     node = -1;
@@ -829,7 +1156,7 @@ void PaintCanvas::mousePressEvent(QMouseEvent *e) {
           node = k;
           handle = i;
         }
-    if (node >= 0)
+    if (node >= 0 || addPoint(start))
       mode = Node;
     else {
       int i = hit(start);
@@ -842,7 +1169,7 @@ void PaintCanvas::mousePressEvent(QMouseEvent *e) {
       int i = hit(start);
       if (i >= 0 && doc.items[i].kind != VecItem::Raw) {
         for (int k : withGroup(i).size() > 1 ? QSet<int>{i} : QSet<int>{i})
-          doc.items[k].fill = ui->fill.alpha() ? QBrush(ui->fill) : QBrush(Qt::NoBrush);
+          doc.items[k].fill = doc.items[k].kind == VecItem::Text ? QBrush(ui->fill) : ui->brush(false, doc.items[k].bounds());
         emitChange();
       }
     } else
@@ -851,6 +1178,13 @@ void PaintCanvas::mousePressEvent(QMouseEvent *e) {
     if (!hadEntry) {
       int i = vector ? hit(start) : -1;
       editText(start, i >= 0 && doc.items[i].kind == VecItem::Text ? i : -1);
+    }
+  } else if (tool == "pen") {
+    if (pen.size() > 2 && QLineF(view().map(pen.first().first), pos).length() < 9)
+      finishPen(true);
+    else {
+      pen << qMakePair(start, start);
+      mode = PenDrag;
     }
   } else {
     mode = Draw;
@@ -864,8 +1198,19 @@ void PaintCanvas::mouseMoveEvent(QMouseEvent *e) {
   auto pos = e->position();
   auto p = toDoc(pos);
   shift = e->modifiers() & Qt::ShiftModifier;
-  if (mode == None)
+  if (mode == None) {
+    if (!pen.isEmpty()) {
+      last = p;
+      update();
+    }
     return;
+  }
+  if (mode == PenDrag) {
+    pen.last().second = QLineF(pen.last().first, p).length() * scale() < 4 ? pen.last().first : p;
+    last = p;
+    update();
+    return;
+  }
   if (mode == Pan) {
     pan += pos - last;
     last = pos;
@@ -985,16 +1330,22 @@ void PaintCanvas::mouseMoveEvent(QMouseEvent *e) {
         if (tool == "eraser")
           g.setCompositionMode(QPainter::CompositionMode_Clear);
         g.setPen(QPen(ui->fill, qMax(1, ui->width->value()) * (tool == "eraser" ? 3 : 1), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        auto points = stroke();
         if (tool == "eraser" && ui->squareEraser)
           g.fillPath(rubPath(), Qt::transparent);
-        else if (trail.size() == 1)
-          g.drawPoint(trail.first());
+        else if (tool == "brush" && ui->nib != "round")
+          g.fillPath(brushPath(), ui->fill);
+        else if (points.size() == 1)
+          g.drawPoint(points.first());
         else
-          g.drawPolyline(trail.constData(), int(trail.size()));
+          g.drawPolyline(points.constData(), int(points.size()));
       } else {
-        g.setPen(tool == "line" ? QPen(ui->fill, qMax(1, ui->width->value()), Qt::SolidLine, Qt::RoundCap) : strokePen());
-        g.setBrush(tool == "line" ? QBrush(Qt::NoBrush) : QBrush(ui->fill));
-        g.drawPath(shape(start, p, shift));
+        auto path = shape(start, p, shift);
+        auto box = path.boundingRect();
+        bool line = tool == "line" || ui->hollow;
+        g.setPen(line ? QPen(ui->brush(false, box), qMax(1, ui->width->value()), Qt::SolidLine, ui->cap, ui->join) : strokePen(box));
+        g.setBrush(line ? QBrush(Qt::NoBrush) : ui->brush(false, box));
+        g.drawPath(path);
       }
       changed = true;
     }
@@ -1007,6 +1358,7 @@ void PaintCanvas::mouseReleaseEvent(QMouseEvent *e) {
   auto was = mode;
   mode = None;
   guides.clear();
+  QTimer::singleShot(0, ui, [this] { ui->showOptions(); });
   auto p = toDoc(e->position());
   if (was == Marquee) {
     auto r = QRectF(start, p).normalized();
@@ -1066,7 +1418,8 @@ void PaintCanvas::mouseReleaseEvent(QMouseEvent *e) {
       }
     } else {
       VecItem i;
-      if (tool == "brush" && ui->brush != "round") {
+      auto trail = stroke();
+      if (tool == "brush" && ui->nib != "round") {
         i.path = brushPath();
         i.fill = ui->fill;
       } else if (tool == "brush") {
@@ -1086,11 +1439,12 @@ void PaintCanvas::mouseReleaseEvent(QMouseEvent *e) {
           update();
           return;
         }
+        auto box = i.path.boundingRect();
         if (tool == "line")
-          i.stroke = QPen(ui->hasStroke ? ui->stroke : ui->fill, qMax(1, ui->width->value()), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+          i.stroke = linePen(box);
         else {
-          i.fill = ui->fill.alpha() ? QBrush(ui->fill) : QBrush(Qt::NoBrush);
-          i.stroke = strokePen();
+          i.fill = ui->brush(false, box);
+          i.stroke = strokePen(box);
         }
       }
       doc.items << i;
@@ -1130,7 +1484,10 @@ void PaintCanvas::keyPressEvent(QKeyEvent *e) {
     paste();
   else if (e->matches(QKeySequence::SelectAll))
     selectAll();
-  else if (e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace)
+  else if (!pen.isEmpty() && (e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace)) {
+    pen.removeLast();
+    update();
+  } else if (e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace)
     removeSelected();
   else if (e->key() == Qt::Key_Left)
     nudge(-1, 0);
@@ -1140,6 +1497,8 @@ void PaintCanvas::keyPressEvent(QKeyEvent *e) {
     nudge(0, -1);
   else if (e->key() == Qt::Key_Down)
     nudge(0, 1);
+  else if (!pen.isEmpty() && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter))
+    finishPen(false);
   else if (e->key() == Qt::Key_Escape) {
     finish();
     selected.clear();
@@ -1148,14 +1507,307 @@ void PaintCanvas::keyPressEvent(QKeyEvent *e) {
     QWidget::keyPressEvent(e);
 }
 
+// ---------------------------------------------------------------- pen
+
+QPainterPath PaintCanvas::penPath(bool closed, bool hover) const {
+  QPainterPath p;
+  p.moveTo(pen.first().first);
+  auto to = [&](qsizetype from, QPointF at, QPointF in) {
+    if (pen[from].first == pen[from].second && in == at)
+      p.lineTo(at);
+    else
+      p.cubicTo(pen[from].second, in, at);
+  };
+  for (qsizetype k = 1; k < pen.size(); ++k)
+    to(k - 1, pen[k].first, pen[k].first * 2 - pen[k].second);
+  if (closed) {
+    to(pen.size() - 1, pen[0].first, pen[0].first * 2 - pen[0].second);
+    p.closeSubpath();
+  } else if (hover)
+    to(pen.size() - 1, last, last);
+  return p;
+}
+void PaintCanvas::finishPen(bool closed) {
+  if (pen.isEmpty())
+    return;
+  bool enough = pen.size() > 1;
+  VecItem i;
+  if (enough)
+    i.path = penPath(closed, false);
+  pen.clear();
+  mode = None;
+  if (enough) {
+    auto box = i.path.boundingRect();
+    if (closed) {
+      i.fill = ui->brush(false, box);
+      i.stroke = strokePen(box);
+    } else
+      i.stroke = linePen(box);
+    doc.items << i;
+    selected = {int(doc.items.size()) - 1};
+    emitChange();
+  }
+  update();
+}
+void PaintCanvas::mouseDoubleClickEvent(QMouseEvent *e) {
+  if (pen.isEmpty())
+    return mousePressEvent(e);
+  finishPen(false);
+}
+
+// ---------------------------------------------------------------- points
+
+namespace {
+struct Knot {
+  QPointF in, at, out;
+  int index;
+};
+struct Strand {
+  QVector<Knot> knots;
+  bool closed = false;
+  int twin = -1; // the last point of a closed line lies on its first
+};
+QVector<Strand> strands(const QPainterPath &p) {
+  QVector<Strand> out;
+  for (int k = 0; k < p.elementCount(); ++k) {
+    QPointF e = p.elementAt(k);
+    auto type = p.elementAt(k).type;
+    if (type == QPainterPath::MoveToElement)
+      out << Strand{{{e, e, e, k}}};
+    else if (type == QPainterPath::LineToElement)
+      out.last().knots << Knot{e, e, e, k};
+    else {
+      out.last().knots.last().out = e;
+      QPointF at = p.elementAt(k + 2);
+      out.last().knots << Knot{p.elementAt(k + 1), at, at, k + 2};
+      k += 2;
+    }
+  }
+  for (auto &s : out)
+    if (s.knots.size() > 2 && QLineF(s.knots.first().at, s.knots.last().at).length() < .001) {
+      auto end = s.knots.takeLast();
+      s.knots.first().in = end.in;
+      s.twin = end.index;
+      s.closed = true;
+    }
+  return out;
+}
+QPainterPath joined(const QVector<Strand> &all, Qt::FillRule rule) {
+  QPainterPath p;
+  p.setFillRule(rule);
+  for (auto &s : all) {
+    p.moveTo(s.knots.first().at);
+    auto to = [&](const Knot &a, const Knot &b) {
+      if (a.out == a.at && b.in == b.at)
+        p.lineTo(b.at);
+      else
+        p.cubicTo(a.out, b.in, b.at);
+    };
+    for (qsizetype k = 1; k < s.knots.size(); ++k)
+      to(s.knots[k - 1], s.knots[k]);
+    if (s.closed) {
+      to(s.knots.last(), s.knots.first());
+      p.closeSubpath();
+    }
+  }
+  return p;
+}
+int anchorAt(const QPainterPath &p, QPointF at) {
+  for (auto &s : strands(p))
+    for (auto &k : s.knots)
+      if (QLineF(k.at, at).length() < .001)
+        return k.index;
+  return -1;
+}
+} // namespace
+
+// Makes the chosen point, or every point of the shape, round or sharp.
+void PaintCanvas::bend(bool curved) {
+  if (selected.size() != 1 || doc.items[*selected.begin()].kind != VecItem::Path) {
+    QMessageBox::information(this, T("Reshape"), T("Select a shape first."));
+    return;
+  }
+  auto &path = doc.items[*selected.begin()].path;
+  auto all = strands(path);
+  QPointF chosen;
+  bool found = false;
+  for (auto &s : all) {
+    auto old = s.knots;
+    auto n = old.size();
+    for (qsizetype k = 0; k < n; ++k) {
+      bool this_ = old[k].index == node || (k == 0 && s.twin == node);
+      if (node >= 0 && !this_)
+        continue;
+      auto &knot = s.knots[k];
+      if (this_) {
+        chosen = knot.at;
+        found = true;
+      }
+      knot.in = knot.out = knot.at;
+      if (!curved || n < 2)
+        continue;
+      auto a = k ? old[k - 1].at : s.closed ? old[n - 1].at : knot.at;
+      auto b = k + 1 < n ? old[k + 1].at : s.closed ? old[0].at : knot.at;
+      auto way = (b - a) / 5;
+      if (a != knot.at)
+        knot.in = knot.at - way;
+      if (b != knot.at)
+        knot.out = knot.at + way;
+    }
+  }
+  path = joined(all, path.fillRule());
+  node = found ? anchorAt(path, chosen) : -1;
+  emitChange();
+  update();
+}
+// A click on the edge of the selected shape adds a point there.
+bool PaintCanvas::addPoint(QPointF at) {
+  if (selected.size() != 1 || doc.items[*selected.begin()].kind != VecItem::Path)
+    return false;
+  int item = *selected.begin();
+  auto all = strands(doc.items[item].path);
+  double best = 6 / scale(), when = 0;
+  int strand = -1;
+  qsizetype after = 0;
+  for (int i = 0; i < all.size(); ++i) {
+    auto &s = all[i];
+    for (qsizetype k = 0; k + (s.closed ? 0 : 1) < s.knots.size(); ++k) {
+      auto &a = s.knots[k], &b = s.knots[(k + 1) % s.knots.size()];
+      for (int step = 1; step < 48; ++step) {
+        double t = step / 48., u = 1 - t;
+        auto q = u * u * u * a.at + 3 * u * u * t * a.out + 3 * u * t * t * b.in + t * t * t * b.at;
+        if (double d = QLineF(q, at).length(); d < best) {
+          best = d;
+          when = t;
+          strand = i;
+          after = k;
+        }
+      }
+    }
+  }
+  if (strand < 0)
+    return false;
+  auto &s = all[strand];
+  auto &a = s.knots[after], &b = s.knots[(after + 1) % s.knots.size()];
+  Knot fresh{at, at, at, -1};
+  if (a.out != a.at || b.in != b.at) {
+    auto mix = [&](QPointF x, QPointF y) { return x + (y - x) * when; };
+    auto ab = mix(a.at, a.out), bc = mix(a.out, b.in), cd = mix(b.in, b.at), abc = mix(ab, bc), bcd = mix(bc, cd);
+    a.out = ab;
+    b.in = cd;
+    fresh = {abc, mix(abc, bcd), bcd, -1};
+  }
+  auto where = fresh.at;
+  s.knots.insert(after + 1, fresh);
+  auto &path = doc.items[item].path;
+  path = joined(all, path.fillRule());
+  node = anchorAt(path, where);
+  handle = item;
+  before = doc;
+  changed = true;
+  return node >= 0;
+}
+
 // ---------------------------------------------------------------- actions
+
+void PaintCanvas::combine(const QString &how) {
+  outlineText(doc.items, selected);
+  QList<int> list;
+  for (int i : selected)
+    if (doc.items[i].kind == VecItem::Path)
+      list << i;
+  std::sort(list.begin(), list.end());
+  if (list.size() < 2) {
+    QMessageBox::information(this, T("Combine shapes"), T("Select two or more shapes first."));
+    return;
+  }
+  // The lowest shape gives the result its colours.
+  auto base = doc.items[list[0]];
+  auto area = [](const VecItem &i) { return i.fill.style() == Qt::NoBrush ? i.outline() : i.path; };
+  auto path = area(base);
+  for (int k = 1; k < list.size(); ++k) {
+    auto o = area(doc.items[list[k]]);
+    path = how == "merge" ? path.united(o) : how == "mask" ? path.intersected(o) : how == "subtract" ? path.subtracted(o)
+                                                                                                    : path.united(o).subtracted(path.intersected(o));
+  }
+  if (base.fill.style() == Qt::NoBrush) {
+    base.fill = base.stroke.brush();
+    base.stroke = Qt::NoPen;
+  }
+  base.path = path;
+  doc.items[list[0]] = base;
+  for (int k = int(list.size()) - 1; k > 0; --k)
+    doc.items.remove(list[k]);
+  selected = {list[0]};
+  if (path.isEmpty()) {
+    doc.items.remove(list[0]);
+    selected.clear();
+  }
+  emitChange();
+  update();
+}
+void PaintCanvas::center() {
+  if (selected.isEmpty())
+    selectAll();
+  auto c = selectionBox().center();
+  for (int i : selected)
+    doc.items[i].transform(QTransform::fromTranslate(-c.x(), -c.y()));
+  if (!selected.isEmpty())
+    emitChange();
+  update();
+}
+void PaintCanvas::restroke() {
+  bool any = false;
+  for (int i : selected)
+    if (auto &s = doc.items[i].stroke; doc.items[i].kind == VecItem::Path && s.style() != Qt::NoPen) {
+      s.setJoinStyle(ui->join);
+      s.setCapStyle(ui->cap);
+      any = true;
+    }
+  if (any)
+    emitChange();
+  update();
+}
+bool PaintCanvas::hasText() const {
+  return vector && std::any_of(selected.begin(), selected.end(), [&](int i) { return i < doc.items.size() && doc.items[i].kind == VecItem::Text; });
+}
+void PaintCanvas::restyleText() {
+  if (entry)
+    finish();
+  if (!hasText())
+    return;
+  for (int i : selected)
+    if (auto &item = doc.items[i]; item.kind == VecItem::Text) {
+      item.family = ui->family->currentData().toString();
+      item.bold = ui->bold->isChecked();
+      item.italic = ui->italic->isChecked();
+      if (item.align != ui->align) {
+        // The words stay where they are.
+        double w = QFontMetricsF(item.font()).horizontalAdvance(item.text.section('\n', 0, 0));
+        item.matrix = QTransform::fromTranslate(w * (ui->align - item.align) / 2, 0) * item.matrix;
+        item.align = ui->align;
+      }
+    }
+  emitChange();
+  update();
+}
+void PaintCanvas::blend(const QString &mode) {
+  if (selected.isEmpty()) {
+    QMessageBox::information(this, T("Blend mode"), T("Select something first."));
+    return;
+  }
+  for (int i : selected)
+    doc.items[i].blend = mode;
+  emitChange();
+  update();
+}
 
 void PaintCanvas::applyFill() {
   if (selected.isEmpty() || !vector)
     return;
   for (int i : selected)
     if (doc.items[i].kind != VecItem::Raw)
-      doc.items[i].fill = ui->fill.alpha() ? QBrush(ui->fill) : QBrush(Qt::NoBrush);
+      doc.items[i].fill = doc.items[i].kind == VecItem::Text ? QBrush(ui->fill) : ui->brush(false, doc.items[i].bounds());
   emitChange();
   update();
 }
@@ -1164,7 +1816,7 @@ void PaintCanvas::applyStroke() {
     return;
   for (int i : selected)
     if (doc.items[i].kind == VecItem::Path)
-      doc.items[i].stroke = strokePen();
+      doc.items[i].stroke = strokePen(doc.items[i].path.boundingRect());
   emitChange();
   update();
 }
@@ -1475,7 +2127,9 @@ void PaintCanvas::editText(QPointF at, int index) {
   e->setPlaceholderText(T("Type text"));
   e->setAccessibleName(T("Text"));
   double size = 24;
-  QString family = "Sans Serif";
+  if (index >= 0)
+    ui->adopt(doc.items[index]);
+  QString family = ui->family->currentData().toString();
   if (index >= 0) {
     auto &i = doc.items[index];
     e->setText(i.text);
@@ -1485,11 +2139,13 @@ void PaintCanvas::editText(QPointF at, int index) {
   }
   VecItem probe;
   probe.family = family;
+  probe.bold = ui->bold->isChecked();
+  probe.italic = ui->italic->isChecked();
   auto font = probe.font();
   font.setPixelSize(qMax(8, int(size * scale())));
   e->setFont(font);
-  e->setStyleSheet(QString("QLineEdit{background:transparent;color:%1;border:1px dashed #4c97ff;border-radius:0;padding:0;min-height:0;font-weight:normal;font-size:%2px;}")
-                       .arg(ui->fill.name()).arg(font.pixelSize()));
+  e->setStyleSheet(QString("QLineEdit{background:transparent;color:%1;border:1px dashed #4c97ff;border-radius:0;padding:0;min-height:0;font-weight:%3;font-size:%2px;}")
+                       .arg(ui->fill.name()).arg(font.pixelSize()).arg(probe.bold ? "bold" : "normal"));
   auto s = view().map(at);
   QFontMetrics fm(font);
   auto fit = [e, s, fm] {
@@ -1498,8 +2154,9 @@ void PaintCanvas::editText(QPointF at, int index) {
   fit();
   connect(e, &QLineEdit::textChanged, this, fit);
   connect(e, &QLineEdit::returnPressed, this, [this] { finish(); });
-  finishEntry = [this, e, at, index, family, size] {
+  finishEntry = [this, e, at, index, size] {
     auto text = e->text();
+    auto family = ui->family->currentData().toString();
     if (index >= 0) {
       if (text == doc.items[index].text)
         return;
@@ -1514,6 +2171,9 @@ void PaintCanvas::editText(QPointF at, int index) {
       i.kind = VecItem::Text;
       i.text = text;
       i.family = family;
+      i.bold = ui->bold->isChecked();
+      i.italic = ui->italic->isChecked();
+      i.align = ui->align;
       i.fontSize = size;
       i.fill = ui->fill;
       i.matrix = QTransform::fromTranslate(at.x(), at.y());
@@ -1533,3 +2193,25 @@ void PaintCanvas::editText(QPointF at, int index) {
   e->show();
   e->setFocus();
 }
+
+static const Korean texts{
+    {"Merge", "합치기"}, {"Mask", "겹친 부분만"}, {"Subtract", "빼기"}, {"Exclude", "겹친 부분 제외"}, {"Center", "가운데로"},
+    {"Combine shapes", "도형 합치기"}, {"Select two or more shapes first.", "먼저 도형을 두 개 이상 선택하세요."},
+    {"Select a shape first.", "먼저 도형을 선택하세요."}, {"Select something first.", "먼저 무언가를 선택하세요."},
+    {"Curved", "곡선"}, {"Pointed", "꺾은선"}, {"Square brush", "네모 붓"}, {"Eraser shape", "지우개 모양"}, {"Round eraser", "둥근 지우개"},
+    {"Smoothing", "부드럽게"}, {"Corner size", "모서리 크기"}, {"Sides", "변의 수"}, {"Spoke ratio", "꼭짓점 비율"},
+    {"Pen", "펜"}, {"Polygon and star", "다각형과 별"}, {"Shapes", "도형"}, {"Arrow", "화살표"}, {"Choose a shape", "도형 고르기"},
+    {"Shape style", "도형 스타일"}, {"Filled", "채움"}, {"Outlined", "윤곽선만"}, {"Bold", "굵게"}, {"Italic", "기울임"},
+    {"Align left", "왼쪽 정렬"}, {"Align center", "가운데 정렬"}, {"Align right", "오른쪽 정렬"},
+    {"Solid", "단색"}, {"Left to right", "왼쪽에서 오른쪽"}, {"Top to bottom", "위에서 아래"}, {"From the center", "가운데에서 바깥"},
+    {"Fill style", "채우기 방식"}, {"Outline style", "윤곽선 방식"}, {"Second color", "두 번째 색"},
+    {"Spiked corners", "뾰족한 모서리"}, {"Rounded corners", "둥근 모서리"}, {"Beveled corners", "깎인 모서리"},
+    {"Rounded ends", "둥근 끝"}, {"Squared ends", "각진 끝"},
+    {"Click to add points and drag to bend. Double-click to finish.", "클릭해서 점을 찍고 끌어서 구부리세요. 더블 클릭하면 끝납니다."},
+    {"Optimize", "최적화"}, {"Resize", "크기 조절"}, {"Colors", "색상 조정"}, {"Fonts", "글꼴"}, {"Widths", "점별 굵기"},
+    {"Lines to shapes", "선을 면으로"}, {"Text to shapes", "텍스트를 면으로"}, {"Blending", "블렌딩"}, {"Blend mode", "블렌딩 모드"},
+    {"Normal", "표준"}, {"Multiply", "곱하기"}, {"Darken", "어둡게"}, {"Color burn", "색상 번"}, {"Screen", "스크린"}, {"Lighten", "밝게"},
+    {"Color dodge", "색상 닷지"}, {"Overlay", "오버레이"}, {"Soft light", "소프트 라이트"}, {"Hard light", "하드 라이트"},
+    {"Difference", "차이"}, {"Exclusion", "제외"}, {"Basic", "기본"}, {"Symbols", "기호"}, {"Objects", "사물"}, {"Speech", "말풍선"}, {"Block shapes", "블록"},
+    {"Vector Optimizer", "벡터 최적화"}, {"Open the vector optimizer", "벡터 최적화 창 열기"},
+};

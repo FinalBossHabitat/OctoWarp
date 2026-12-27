@@ -119,7 +119,10 @@ void eachBlock(Obj &t, const std::function<bool(Obj &)> &fn) {
 void Editor::handleRequest(const QString &action, const QString &arg) {
   if (action == "new-variable" || action == "new-list" || action == "new-table")
     newData(action == "new-list" ? ListData : action == "new-table" ? TableData : VariableData);
-  else if (action == "new-block")
+  else if (action == "optimize") {
+    setTab(1);
+    costumeTool("optimize");
+  } else if (action == "new-block")
     blockDialog({});
   else if (action == "edit-block")
     blockDialog(arg);

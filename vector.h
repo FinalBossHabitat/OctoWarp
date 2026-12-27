@@ -16,6 +16,8 @@ struct VecItem {
   QString text, family;
   double fontSize = 24;
   bool bold = false, italic = false;
+  int align = 0; // of text around its position: left, middle, right
+  QString blend; // CSS name, empty for normal
   QByteArray raw; // SVG fragment that is kept as it is
   QRectF rawBox;
   std::shared_ptr<QSvgRenderer> svg;
@@ -38,4 +40,5 @@ struct VecDoc {
 QRectF svgBox(const QByteArray &svg, const QSvgRenderer &loaded);
 QPainterPath parsePathData(const QString &d);
 QString pathData(const QPainterPath &p);
+QPainter::CompositionMode blendMode(const QString &css);
 QString shortPathData(const QPainterPath &p, int decimals);

@@ -6,7 +6,7 @@ A native C++20 and Qt 6 desktop editor for Scratch 3 projects, laid out like Tur
 
 ## Build and run
 
-Install CMake 3.20+, pkg-config, Qt 6.5+ development packages for Widgets, Concurrent, SVG and QML, and the development files of libzip, SDL3 and libsndfile. Python 3 is used for tests and benchmarking. Text to Speech uses `espeak-ng` when it is installed.
+Install CMake 3.20+, pkg-config, Qt 6.5+ development packages for Widgets, Concurrent, Network, SVG and QML, and the development files of libzip, SDL3 and libsndfile. Python 3 is used for tests and benchmarking. Text to Speech uses `espeak-ng` when it is installed.
 
 ```sh
 cmake -S . -B build
@@ -15,20 +15,25 @@ cmake --build build --parallel
 ./build/octowarp Lagoon.sb3
 ```
 
+### Windows
+
+Every push builds a Windows version on GitHub. Download `OctoWarp-Windows` from the run under Actions. To build it yourself, use MSYS2 UCRT64 with the packages listed in `.github/workflows/build.yml`, then run `package-windows.sh`.
+
 ## What it does
 
 - **Code:** drag, snap, nest, copy, comment and run blocks. Variables, lists, tables, messages and custom blocks, including `return`. Find bar and backpack. A Variables tab shows every value.
 - **Core blocks beyond Scratch:** temporary variables (Variables), stretch (Looks), extra maths (Operators) and Clones+ (Control). They save under the names the TurboWarp extensions use, with the addresses TurboWarp loads them from.
-- **Tables:** rows and columns of values with their own blocks, stage monitors, a grid editor, and CSV and JSON import and export.
+- **Tables:** rows and columns of values with their own blocks, stage monitors, a grid editor, loops over rows and columns, column maths, and CSV and JSON import and export.
 - **Running:** the core Scratch blocks plus Pen, Music, Text to Speech, Makey Makey and the TurboWarp blocks. Clones, monitors, turbo mode, pause, custom frame rate, interpolation, custom stage size and removable limits.
-- **Costumes:** draw or upload. Vector and bitmap editing, snapping, onion skinning and brush shapes. The Vector tools menu optimizes, resizes and recolors costumes, changes fonts, and turns lines and text into shapes.
+- **Costumes:** draw or upload. Vector and bitmap editing, a pen, polygons and stars, ready-made shapes, arrows, gradients, smoothing, combining shapes, text styles, snapping and onion skinning. The buttons beside the canvas optimize, resize and recolor costumes, change fonts, set line widths and blend modes, and turn lines and text into shapes.
 - **Sounds:** record or upload, trim and add effects. Opens WAV, MP3, OGG and FLAC. New and edited sounds are saved as MP3.
 - **Stage:** drag the divider next to it to change its size.
 - **Addons:** on or off in the Addons window. The defaults come from `addons.json`, a TurboWarp addon settings file, and other settings files can be imported.
 - **Languages:** English and Korean.
 - **Projects:** sprite import and export, undo for edits, restore points, light and dark themes.
 - **Built-in extensions:** native versions of Animated Text, Clipping & Blending, Tint, Sprite VFX, JSON, Local Storage, Files, Text Loader and Asset Manager.
-- **Custom extensions:** other JavaScript files run in an engine without file or network access.
+- **Web downloads:** off by default. Turn them on in Advanced Settings; each new site is asked about first.
+- **Custom extensions:** other JavaScript files run in an engine without file access. They can download only through the same permission.
 
 ## Limits
 
@@ -36,7 +41,7 @@ cmake --build build --parallel
 - Scratch 2 files (`.sb2`) are not opened.
 - Video sensing, Translate and the hardware extensions other than Makey Makey are missing. Their blocks are kept in the file.
 - Other extensions that need unsandboxed access do not work.
-- Nothing is downloaded, so projects that load art or sound from the web run without it.
+- The hue, saturation, color and luminosity blend modes are missing.
 - There is no sprite, costume, backdrop or sound library.
 - Cloud variables stay on this computer.
 - There is no packager.

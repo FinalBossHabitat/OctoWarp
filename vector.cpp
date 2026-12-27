@@ -19,6 +19,16 @@ QFont VecItem::font() const {
   f.setItalic(italic);
   return f;
 }
+QPainter::CompositionMode blendMode(const QString &css) {
+  static const QHash<QString, QPainter::CompositionMode> modes = {
+      {"multiply", QPainter::CompositionMode_Multiply},     {"darken", QPainter::CompositionMode_Darken},
+      {"color-burn", QPainter::CompositionMode_ColorBurn},  {"screen", QPainter::CompositionMode_Screen},
+      {"lighten", QPainter::CompositionMode_Lighten},       {"color-dodge", QPainter::CompositionMode_ColorDodge},
+      {"overlay", QPainter::CompositionMode_Overlay},       {"soft-light", QPainter::CompositionMode_SoftLight},
+      {"hard-light", QPainter::CompositionMode_HardLight},  {"difference", QPainter::CompositionMode_Difference},
+      {"exclusion", QPainter::CompositionMode_Exclusion}};
+  return modes.value(css, QPainter::CompositionMode_SourceOver);
+}
 QPainterPath VecItem::outline() const {
   if (kind == Path) {
     if (stroke.style() == Qt::NoPen || stroke.widthF() <= 0)
@@ -33,7 +43,8 @@ QPainterPath VecItem::outline() const {
     double y = 0;
     QFontMetricsF fm(font());
     for (auto &line : text.split('\n')) {
-      p.addRect(QRectF(0, y - fm.ascent(), qMax(4., fm.horizontalAdvance(line)), fm.height()));
+      double w = fm.horizontalAdvance(line);
+      p.addRect(QRectF(-w * align / 2, y - fm.ascent(), qMax(4., w), fm.height()));
       y += fontSize * 1.2;
     }
   } else
@@ -57,25 +68,33 @@ void VecItem::transform(const QTransform &t) {
   double s = std::sqrt(std::fabs(t.determinant()));
   if (stroke.style() != Qt::NoPen)
     stroke.setWidthF(stroke.widthF() * s);
-  if (fill.gradient()) {
-    // Gradients are kept in absolute coordinates.
-    auto g = *fill.gradient();
-    if (g.type() == QGradient::LinearGradient) {
-      auto &l = static_cast<const QLinearGradient &>(*fill.gradient());
+  // Gradients are kept in absolute coordinates.
+  auto moved = [&](const QBrush &b) -> QBrush {
+    if (!b.gradient())
+      return b;
+    if (b.gradient()->type() == QGradient::LinearGradient) {
+      auto &l = static_cast<const QLinearGradient &>(*b.gradient());
       QLinearGradient n(t.map(l.start()), t.map(l.finalStop()));
       n.setStops(l.stops());
-      fill = n;
-    } else if (g.type() == QGradient::RadialGradient) {
-      auto &r = static_cast<const QRadialGradient &>(*fill.gradient());
+      return n;
+    }
+    if (b.gradient()->type() == QGradient::RadialGradient) {
+      auto &r = static_cast<const QRadialGradient &>(*b.gradient());
       QRadialGradient n(t.map(r.center()), r.radius() * s, t.map(r.focalPoint()));
       n.setStops(r.stops());
-      fill = n;
+      return n;
     }
-  }
+    return b;
+  };
+  fill = moved(fill);
+  if (stroke.style() != Qt::NoPen && stroke.brush().gradient())
+    stroke.setBrush(moved(stroke.brush()));
 }
 void VecItem::paint(QPainter &p) const {
   p.save();
   p.setOpacity(p.opacity() * opacity);
+  if (!blend.isEmpty())
+    p.setCompositionMode(blendMode(blend));
   if (kind == Path) {
     p.setPen(stroke);
     p.setBrush(fill);
@@ -86,7 +105,7 @@ void VecItem::paint(QPainter &p) const {
     p.setPen(fill.color());
     double y = 0;
     for (auto &line : text.split('\n')) {
-      p.drawText(QPointF(0, y), line);
+      p.drawText(QPointF(align ? -QFontMetricsF(font()).horizontalAdvance(line) * align / 2 : 0, y), line);
       y += fontSize * 1.2;
     }
   } else if (svg) {
@@ -102,6 +121,25 @@ QRectF VecDoc::bounds() const {
   return r;
 }
 void VecDoc::paint(QPainter &p) const {
+  if (std::any_of(items.begin(), items.end(), [](auto &i) { return !i.blend.isEmpty(); }) && p.device()) {
+    // Shapes blend with each other, not with what is behind the costume.
+    auto d = p.device();
+    double r = d->devType() == QInternal::Widget ? d->devicePixelRatioF() : 1;
+    QImage layer((QSizeF(d->width(), d->height()) * r).toSize(), QImage::Format_ARGB32_Premultiplied);
+    layer.setDevicePixelRatio(r);
+    layer.fill(Qt::transparent);
+    QPainter q(&layer);
+    q.setRenderHints(p.renderHints());
+    q.setTransform(p.worldTransform());
+    for (auto &i : items)
+      i.paint(q);
+    q.end();
+    p.save();
+    p.resetTransform();
+    p.drawImage(0, 0, layer);
+    p.restore();
+    return;
+  }
   for (auto &i : items)
     i.paint(p);
 }
@@ -384,7 +422,8 @@ struct Style {
   Qt::PenCapStyle cap = Qt::FlatCap;
   Qt::PenJoinStyle join = Qt::MiterJoin;
   bool evenOdd = false, bold = false, italic = false, hidden = false;
-  QString family = "Sans Serif", color = "#000";
+  QString family = "Sans Serif", color = "#000", blend;
+  int align = 0;
   QTransform m;
   QVector<int> groups;
 };
@@ -471,6 +510,8 @@ struct Importer {
     if (has("font-family")) s.family = get("font-family").section(',', 0, 0).remove('"').remove('\'');
     if (has("font-weight")) s.bold = get("font-weight") == "bold" || get("font-weight").toInt() >= 600;
     if (has("font-style")) s.italic = get("font-style") == "italic";
+    if (has("mix-blend-mode")) s.blend = get("mix-blend-mode") == "normal" ? QString() : get("mix-blend-mode");
+    if (has("text-anchor")) s.align = get("text-anchor") == "middle" ? 1 : get("text-anchor") == "end" ? 2 : 0;
     if (has("display")) s.hidden |= get("display") == "none";
     if (has("visibility")) s.hidden = get("visibility") != "visible";
     if (has("transform")) s.m = parseTransform(get("transform")) * s.m;
@@ -533,6 +574,7 @@ struct Importer {
       i.stroke = QPen(line, s.width * std::sqrt(std::fabs(s.m.determinant())), Qt::SolidLine, s.cap, s.join);
     i.opacity = s.opacity;
     i.groups = s.groups;
+    i.blend = s.blend;
     if (i.fill.style() != Qt::NoBrush || i.stroke.style() != Qt::NoPen)
       items << i;
   }
@@ -649,6 +691,8 @@ struct Importer {
           text.bold = s.bold;
           text.italic = s.italic;
           text.opacity = s.opacity;
+          text.blend = s.blend;
+          text.align = s.align;
         } else
           return false;
         stack << s;
@@ -751,6 +795,14 @@ QByteArray VecDoc::write(QPointF &center, int decimals) const {
       open << i.groups[open.size()];
     }
     QString opacity = i.opacity < 1 ? QString(" opacity=\"%1\"").arg(num(i.opacity)) : QString();
+    if (!i.blend.isEmpty()) {
+      // Browsers read the style, the renderer of the stage the attribute.
+      if (blendMode(i.blend) != QPainter::CompositionMode_SourceOver)
+        opacity += " comp-op=\"" + i.blend + "\"";
+      opacity += " style=\"mix-blend-mode:" + i.blend.toHtmlEscaped() + "\"";
+    }
+    if (i.kind == VecItem::Text && i.align)
+      opacity += i.align == 1 ? " text-anchor=\"middle\"" : " text-anchor=\"end\"";
     if (i.kind == VecItem::Path) {
       body += "<path d=\"" + (decimals < 0 ? pathData(i.path) : shortPathData(i.path, decimals)) + "\"" + paint(i.fill, "fill");
       if (i.path.fillRule() == Qt::OddEvenFill)
