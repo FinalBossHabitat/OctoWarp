@@ -6,7 +6,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 def run(*args, check=True):
     return subprocess.run([sys.argv[1], *args],check=check)
 

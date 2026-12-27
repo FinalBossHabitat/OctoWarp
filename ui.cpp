@@ -52,6 +52,11 @@ QFont blockFont(double px, int weight) {
   f.setHintingPreference(QFont::PreferNoHinting);
   return f;
 }
+QString programPath() {
+  // The program inside an AppImage is gone once the AppImage ends.
+  auto image = qEnvironmentVariable("APPIMAGE");
+  return !image.isEmpty() && QCoreApplication::applicationDirPath().startsWith(qEnvironmentVariable("APPDIR", "/dev/null")) ? image : QCoreApplication::applicationFilePath();
+}
 static double speed = 1;
 double wheelSpeed() { return speed; }
 void setWheelSpeed(double times) {

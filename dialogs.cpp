@@ -1810,7 +1810,7 @@ void Editor::preferencesDialog() {
       QStringList args;
       if (!project.path.isEmpty())
         args << project.path;
-      QProcess::startDetached(QCoreApplication::applicationFilePath(), args);
+      QProcess::startDetached(programPath(), args);
       close();
     }
   }

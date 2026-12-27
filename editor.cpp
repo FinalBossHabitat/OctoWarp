@@ -643,7 +643,7 @@ QWidget *Editor::buildMenuBar() {
       load(Project::blank(), T("Project"));
   });
   fileMenu->addAction(T("New window"), this, [] {
-    QProcess::startDetached(QCoreApplication::applicationFilePath(), {});
+    QProcess::startDetached(programPath(), {});
   });
   fileMenu->addSeparator();
   fileMenu->addAction(T("Load from your computer"), this, [this] {

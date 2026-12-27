@@ -11,6 +11,7 @@ struct Theme {
 const Theme &theme();
 void setTheme(bool dark, QColor accent);
 QString styleSheet();
+QString programPath(); // the file that starts OctoWarp
 // How far a turn of the wheel or a move on a touchpad scrolls, in pixels.
 QPointF wheelPixels(const QWheelEvent *e);
 void setWheelSpeed(double times);

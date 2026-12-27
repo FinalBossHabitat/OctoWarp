@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=OctoWarp
+Comment=Scratch project editor
+Comment[ko]=스크래치 프로젝트 편집기
+Exec=octowarp %f
+Icon=octowarp
+Terminal=false
+Categories=Development;
+Keywords=Scratch;sb3;스크래치;
+MimeType=application/x.scratch.sb3;
+StartupWMClass=octowarp

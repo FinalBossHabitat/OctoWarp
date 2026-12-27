@@ -4,6 +4,13 @@ A native C++20 and Qt 6 desktop editor for Scratch 3 projects, laid out like Tur
 
 ![OctoWarp showing Lagoon](preview.png)
 
+## Download
+
+Get the newest version from [Releases](https://github.com/FinalBossHabitat/OctoWarp/releases/latest):
+
+- **Windows:** unpack `OctoWarp-Windows.zip` and start `octowarp.exe` in it.
+- **Linux (x86-64):** make `OctoWarp-Linux-x86_64.AppImage` executable and start it. It needs glibc 2.41 or newer, such as Fedora 42, Ubuntu 25.04, Debian 13 or a current Arch.
+
 ## Build and run
 
 Install CMake 3.20+, pkg-config, Qt 6.5+ development packages for Widgets, Concurrent, Network, SVG, QML and OpenGL, and the development files of libzip, SDL3 and libsndfile. Python 3 is used for tests and benchmarking. Text to Speech uses `espeak-ng` when it is installed.
