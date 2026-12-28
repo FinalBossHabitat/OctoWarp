@@ -135,6 +135,7 @@ private:
   void uploadSprite();
   void uploadCostume(bool backdrop);
   void uploadSound();
+  void recordNew();
   bool importFile(const QString &path);
   void importFiles(const QStringList &paths);
   Obj readAsset(const QString &path); // a costume or a sound; throws a QString

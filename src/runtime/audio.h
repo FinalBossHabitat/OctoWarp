@@ -15,6 +15,7 @@ using ClipP = std::shared_ptr<const Clip>;
 ClipP decodeAudio(const QByteArray &data);
 QByteArray encodeWav(const Clip &clip);
 QByteArray encodeMp3(const Clip &clip); // empty when the format is not available
+ClipP withoutSilence(const Clip &clip); // at both ends
 ClipP synthNote(int instrument, double note, double seconds);
 ClipP synthDrum(int drum);
 

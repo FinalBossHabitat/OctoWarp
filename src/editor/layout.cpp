@@ -488,7 +488,9 @@ void Editor::buildSoundPage() {
   sound = new SoundEditor(vm.mixer);
   auto add = addAssetPage(sounds, "addsound", sound);
   add->addChoice("upload", T("Upload Sound"), [this] { uploadSound(); });
+  add->addChoice("record", T("Record"), [this] { recordNew(); });
   connect(sound, &SoundEditor::uploadWanted, this, [this] { uploadSound(); });
+  connect(sound, &SoundEditor::recordWanted, this, &Editor::recordNew);
   connect(sound, &SoundEditor::renamed, this, [this](const QString &n) { renameAsset("sounds", sounds->selected, n); });
   connect(sound, &SoundEditor::edited, this, [this](ClipP clip, const QString &label) {
     if (!clip)

@@ -307,6 +307,24 @@ ClipP Recorder::stop() {
   return clip;
 }
 
+ClipP withoutSilence(const Clip &c) {
+  auto out = std::make_shared<Clip>(c);
+  float loudest = 0;
+  for (float v : c.data)
+    loudest = qMax(loudest, std::fabs(v));
+  // Compared with the loudest part, as microphones differ and always hiss a little.
+  float least = qMax(.01f, loudest * .06f);
+  auto heard = [&](float v) { return std::fabs(v) >= least; };
+  auto first = std::find_if(c.data.begin(), c.data.end(), heard);
+  if (first == c.data.end())
+    return out;
+  auto last = std::find_if(c.data.rbegin(), c.data.rend(), heard).base();
+  // Soft beginnings and endings of words stay.
+  auto frame = [&](auto it) { return qint64(it - c.data.begin()) / c.channels; };
+  auto from = qMax<qint64>(0, frame(first) - c.rate / 10), to = qMin(c.frames(), frame(last) + c.rate / 4);
+  out->data.assign(c.data.begin() + from * c.channels, c.data.begin() + to * c.channels);
+  return out;
+}
 ClipP synthNote(int instrument, double note, double seconds) {
   // Additive voices: harmonic levels, attack, decay rate, vibrato.
   struct Timbre {

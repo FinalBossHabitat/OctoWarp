@@ -1,4 +1,6 @@
+import array
 import json
+import math
 import os
 import subprocess
 import sys
@@ -14,6 +16,12 @@ with tempfile.TemporaryDirectory() as directory:
     base = Path(directory)
     demo, source, saved = [base / (name + ".sb3") for name in ("demo","source","saved")]
     run("--test","demo",demo,base/"demo.png")
+    # Record from a file with a tone in it, where SDL can do that.
+    tone = array.array("f", (0.5 * math.sin(i / 20) for i in range(44100 * 20)))
+    (base / "microphone.raw").write_bytes(tone.tobytes())
+    subprocess.run([sys.argv[1], "--test", "demo", base/"recorded.sb3", base/"recorded.png"], check=True,
+                   env={**os.environ, "SDL_AUDIO_DRIVER": "disk", "SDL_AUDIO_DISK_INPUT_FILE": str(base/"microphone.raw"),
+                        "SDL_AUDIO_DISK_OUTPUT_FILE": str(base/"speaker.raw")})
     with zipfile.ZipFile(demo) as z:
         entries = {k:z.read(k) for k in z.namelist()}
     data = json.loads(entries.pop("project.json"))

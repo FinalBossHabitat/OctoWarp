@@ -192,6 +192,12 @@ void Editor::uploadCostume(bool backdrop) {
 void Editor::uploadSound() {
   importFiles(QFileDialog::getOpenFileNames(this, T("Upload Sound"), {}, T(soundFiles)));
 }
+void Editor::recordNew() {
+  bool was = vm.isPaused();
+  auto clip = recordSound(this, vm.mixer, [&](bool on) { vm.setPaused(on || was); });
+  if (clip)
+    addSound(soundOf(T("recording1"), *clip));
+}
 void Editor::importFiles(const QStringList &paths) {
   together(T("Add files"), [&] {
     for (auto &p : paths)
