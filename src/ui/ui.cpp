@@ -554,30 +554,6 @@ void AddButton::paintEvent(QPaintEvent *) {
   drawIcon(p, name, QRectF(15, 15, 24, 24), Qt::white);
 }
 
-QCursor clearCursor(Qt::CursorShape shape) {
-  // Windows draws these two by inverting what is below, so they vanish on gray.
-  if ((shape != Qt::CrossCursor && shape != Qt::IBeamCursor) || QGuiApplication::platformName() != "windows")
-    return shape;
-  auto draw = [](bool cross) {
-    QPixmap art(64, 64);
-    art.setDevicePixelRatio(2);
-    art.fill(Qt::transparent);
-    QPainter p(&art);
-    for (auto pen : {QPen(Qt::white, 3.5), QPen(Qt::black, 1.5)}) {
-      pen.setCapStyle(pen.widthF() > 2 ? Qt::SquareCap : Qt::FlatCap);
-      p.setPen(pen);
-      if (cross)
-        p.drawLines({QLineF(16, 6, 16, 26), QLineF(6, 16, 26, 16)});
-      else
-        p.drawLines({QLineF(16, 7, 16, 25), QLineF(12, 7, 20, 7), QLineF(12, 25, 20, 25)});
-    }
-    p.end();
-    return QCursor(art, 16, 16);
-  };
-  static const QCursor cross = draw(true), beam = draw(false);
-  return shape == Qt::CrossCursor ? cross : beam;
-}
-
 Modal::Modal(QWidget *parent, const QString &title, QSize size)
     : QDialog(parent) {
   setWindowTitle(title);

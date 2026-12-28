@@ -47,7 +47,6 @@ private:
   QList<QLayoutItem *> items;
   int gap;
 };
-QCursor clearCursor(Qt::CursorShape shape); // that can be seen on every color
 QPushButton *flatButton(const QString &iconName, const QString &tip, int size = 32,
                         QColor color = {});
 

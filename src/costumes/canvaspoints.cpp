@@ -121,8 +121,8 @@ void PaintCanvas::setHover(QPointF pos) {
         shape = Qt::SizeAllCursor;
     }
   }
-  if (auto next = clearCursor(shape); cursor() != next)
-    setCursor(next);
+  if (cursor().shape() != shape)
+    setCursor(shape);
   if (now != hover) {
     hover = now;
     update();
