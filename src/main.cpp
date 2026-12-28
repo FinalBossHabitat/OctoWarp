@@ -66,6 +66,48 @@ public:
 };
 // The costume editor in its own window, and back.
 struct SelfTest {
+  // The first run ends like a crash; the second one gets the work back.
+  static int recovery(const QString &dir) {
+    Editor e(true);
+    e.recoveryDir = dir + "/recovery";
+    QDir().mkpath(dir + "/restore");
+    auto add = [&](const char *name) {
+      e.edit("Add costume", e.current, [&] {
+        e.target()["costumes"] = Arr{makeCostume(*e.project.assets, name, emptyDrawing, "svg", 0, 0)};
+      });
+    };
+    auto copies = [&] { return QDir(e.recoveryDir).entryList({"*.sb3"}, QDir::Files).size(); };
+    if (!QDir(e.recoveryDir).exists()) {
+      add("saved");
+      e.writeRecovery();
+      e.recovery.waitForFinished();
+      if (copies() != 1)
+        return 9;
+      e.markModified(false);
+      if (copies())
+        return 10;
+      e.title->setText("Lost: work");
+      e.project.path = dir + "/original.sb3";
+      add("not saved");
+      e.writeRecovery();
+      e.recovery.waitForFinished();
+      // A program that is running is left alone.
+      if (copies() != 1 || !e.takeLost(dir + "/restore").isEmpty())
+        return 11;
+      std::_Exit(3);
+    }
+    auto lost = e.takeLost(dir + "/restore");
+    if (lost.size() != 1 || copies() || !QFile::exists(lost[0].file) || !e.recover(lost[0]))
+      return 12;
+    if (e.title->text() != "Lost: work" || !e.modified || e.project.path != dir + "/original.sb3" ||
+        e.target()["costumes"].toArray().at(0).toObject()["name"] != "not saved")
+      return 13;
+    e.recovery.waitForFinished();
+    if (copies() != 1)
+      return 14;
+    e.close();
+    return copies() || !e.takeLost(dir + "/restore").isEmpty() ? 15 : 0;
+  }
   // With the "disk" driver of SDL the microphone is a file, see test.py.
   static bool recording(Editor &e, const QString &shot) {
     Clip c;
@@ -357,6 +399,8 @@ int main(int argc, char **argv) {
         out << "eager read+parse us " << p.micros + readEverything(args[2]) << Qt::endl;
       return 0;
     }
+    if (mode == "--test-recovery" && argc == 3)
+      return SelfTest::recovery(args[2]);
     if (mode == "--test" && argc == 5) {
       Editor e(true);
       return selfTest(e, args, app);
@@ -365,6 +409,7 @@ int main(int argc, char **argv) {
     e.show();
     if (argc > 1 && !mode.startsWith("--"))
       isWebAddress(args[1]) ? e.openUrl(args[1]) : e.openFile(args[1]);
+    QTimer::singleShot(0, &e, &Editor::offerRecovery);
     return app.exec();
   } catch (QString error) {
     qCritical().noquote() << error;

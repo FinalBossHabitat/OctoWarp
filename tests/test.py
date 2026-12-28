@@ -16,6 +16,12 @@ with tempfile.TemporaryDirectory() as directory:
     base = Path(directory)
     demo, source, saved = [base / (name + ".sb3") for name in ("demo","source","saved")]
     run("--test","demo",demo,base/"demo.png")
+    # A crash, and the start after it.
+    crashed = base / "crashed"
+    crashed.mkdir()
+    (crashed / "original.sb3").write_bytes(b"")
+    assert run("--test-recovery", crashed, check=False).returncode == 3
+    run("--test-recovery", crashed)
     # Record from a file with a tone in it, where SDL can do that.
     tone = array.array("f", (0.5 * math.sin(i / 20) for i in range(44100 * 20)))
     (base / "microphone.raw").write_bytes(tone.tobytes())

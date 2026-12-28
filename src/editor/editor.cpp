@@ -3,6 +3,7 @@
 #include "project/folder.h"
 #include "base/addons.h"
 #include <QBuffer>
+#include <QLockFile>
 #include <cmath>
 
 // ---------------------------------------------------------------- setup
@@ -66,6 +67,11 @@ Editor::Editor(bool quiet) : headless(quiet) {
   autosave.setInterval(5 * 60 * 1000);
   connect(&autosave, &QTimer::timeout, this, &Editor::writeRestorePoint);
   autosave.start();
+  if (!headless)
+    recoveryDir = dataDir("recovery");
+  recoveryTimer.setInterval(60 * 1000);
+  connect(&recoveryTimer, &QTimer::timeout, this, &Editor::writeRecovery);
+  recoveryTimer.start();
   qApp->installEventFilter(this);
   auto key = [this](QKeySequence k, auto fn) {
     connect(new QShortcut(k, this), &QShortcut::activated, this, fn);
@@ -92,6 +98,7 @@ Editor::Editor(bool quiet) : headless(quiet) {
 }
 Editor::~Editor() {
   restorePoint.waitForFinished();
+  recovery.waitForFinished();
   qApp->removeEventFilter(this);
   vm.extensions = nullptr;
   delete artWindow;
@@ -210,6 +217,10 @@ bool Editor::discard() {
 }
 void Editor::markModified(bool on) {
   modified = on;
+  if (on)
+    recoveryDue = true;
+  else
+    clearRecovery();
   setWindowTitle((title ? title->text() : QString()) + (on ? " • " : "") + " - OctoWarp");
 }
 
@@ -675,6 +686,8 @@ void Editor::closeEvent(QCloseEvent *e) {
     e->ignore();
     return;
   }
+  clearRecovery(); // saved, or not wanted
+  recoveryTimer.stop();
   if (artWindow) { // the program ends with the last window
     settings.setValue("costumeWindow", artWindow->saveGeometry());
     artWindow->hide();

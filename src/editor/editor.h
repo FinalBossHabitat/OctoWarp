@@ -10,6 +10,7 @@
 void eachBlock(Obj &target, const std::function<bool(Obj &)> &fn);
 
 class Git;
+class QLockFile;
 
 class Editor : public QMainWindow {
   Q_OBJECT
@@ -20,6 +21,7 @@ public:
   void load(Project p, const QString &title = {});
   void openFile(const QString &path);
   void openUrl(const QString &address);
+  void offerRecovery(); // of work that was not saved before a crash
   bool saveTo(const QString &path);
   void edit(const QString &label, int uid, const std::function<void()> &fn);
   void undo();
@@ -112,6 +114,18 @@ private:
   void writeRestorePoint();
   QFuture<void> restorePoint; // the one being written
   QString dataDir(const QString &name) const;
+  struct Lost {
+    QString title, path, file;
+    QDateTime when;
+  };
+  void writeRecovery();
+  void clearRecovery();
+  QVector<Lost> takeLost(const QString &restoreDir);
+  bool recover(const Lost &lost);
+  QString recoveryDir, recoveryFile; // without a folder no copies are kept
+  std::unique_ptr<QLockFile> recoveryLock;
+  QFuture<void> recovery;
+  bool recoveryDue = false; // changed since the last copy
 
   void addSprite(Obj t);
   void addCostume(Obj c, int uid = 0);
@@ -209,7 +223,7 @@ private:
   QHash<int, int> soundIndex;
   QHash<int, int> costumeIndex; // drawn in the costume window, whatever scripts switch to
   QWidget *artWindow = nullptr; // holds the costume editor while it is out of its tab
-  QTimer clock, smooth, autosave;
+  QTimer clock, smooth, autosave, recoveryTimer;
   QElapsedTimer sinceStep;
   int frame = 0;
   QSettings settings{"OctoWarp", "OctoWarp"};

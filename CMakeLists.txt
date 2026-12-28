@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(OctoWarp VERSION 1.0.6 LANGUAGES CXX)
+project(OctoWarp VERSION 1.0.7 LANGUAGES CXX)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
@@ -41,7 +41,7 @@ add_executable(octowarp WIN32
   src/editor/addonsdialog.cpp src/editor/assets.cpp src/editor/backpack.cpp src/editor/blockdialog.cpp
     src/editor/costumebatch.cpp src/editor/download.cpp src/editor/editor.cpp src/editor/extensionlibrary.cpp
     src/editor/fonts.cpp src/editor/git.cpp src/editor/layout.cpp
-    src/editor/projectdata.cpp src/editor/recorder.cpp src/editor/settings.cpp src/editor/sounds.cpp src/editor/tableeditor.cpp
+    src/editor/projectdata.cpp src/editor/recorder.cpp src/editor/recovery.cpp src/editor/settings.cpp src/editor/sounds.cpp src/editor/tableeditor.cpp
     src/editor/tilelist.cpp src/editor/variables.cpp)
 target_include_directories(octowarp PRIVATE src)
 # The headers of Qt take most of the time, so they are compiled only once.
