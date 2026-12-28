@@ -136,6 +136,13 @@ private:
   void uploadCostume(bool backdrop);
   void uploadSound();
   bool importFile(const QString &path);
+  void importFiles(const QStringList &paths);
+  Obj readAsset(const QString &path); // a costume or a sound; throws a QString
+  QRectF pictureBox(const Obj &costume);
+  void replaceAsset(bool art, int index);
+  void replaceWith(bool art, int index, const QString &path);
+  // Everything that fn edits becomes one step to undo.
+  void together(const QString &label, const std::function<void()> &fn);
   void paintNew(bool backdrop);
   void uploadHd(bool backdrop);
   void addPicture(const QString &path);
@@ -181,6 +188,8 @@ private:
   JsExtensions extensions{vm};
   QVector<Change> history;
   int position = 0;
+  QString joinLabel;
+  bool joining = false, joined = false;
   bool modified = false;
   int tab = 0;
   double stageShare = .4; // of the width of the window, set by dragging the divider

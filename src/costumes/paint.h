@@ -24,6 +24,8 @@ public:
   void setPage(QSize size);
   void finish(); // closes text entry and floating selections
   void setAway(bool on); // in a window of its own
+  void paste();
+  void focusCanvas();
   void listFonts();
   void useFont(const QString &name); // for the selected text and what comes next
   std::function<QColor(QPoint)> sampler;
@@ -37,6 +39,7 @@ signals:
   void renamed(QString name);
   void undoRequested();
   void redoRequested();
+  void filesPasted(QStringList paths); // copied in a file manager
   void windowWanted(); // into a window of its own, or back
 
 protected:
@@ -232,6 +235,8 @@ private:
   std::function<void()> finishEntry, restyleEntry;
   static QVector<VecItem> clipItems;
   static QImage clipImage;
+  void shareClip(bool picture); // tells other programs, and marks what is ours
+  bool takeClip(); // a picture from another program; false when there is nothing to paste here
 };
 
 // The shapes and groups of a vector costume as a tree, front ones first.

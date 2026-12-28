@@ -358,6 +358,11 @@ void Editor::buildCostumePage() {
   // The tab keeps a place for the editor, with a note while it is elsewhere.
   artPanel = pages->widget(pages->count() - 1);
   pages->removeWidget(artPanel);
+  // Also while the list of costumes has the keyboard.
+  auto pasting = new QShortcut(QKeySequence::Paste, artPanel);
+  pasting->setContext(Qt::WidgetWithChildrenShortcut);
+  connect(pasting, &QShortcut::activated, paint, &PaintEditor::paste);
+  connect(paint, &PaintEditor::filesPasted, this, &Editor::importFiles, Qt::QueuedConnection);
   artSlot = new QWidget;
   auto slot = new QVBoxLayout(artSlot);
   slot->setContentsMargins(0, 0, 0, 0);
@@ -456,6 +461,7 @@ void Editor::moveCostumes(bool away) {
     placeCostumes();
     setTab(0);
     artWindow->show();
+    paint->focusCanvas();
   } else {
     if (!headless)
       settings.setValue("costumeWindow", artWindow->saveGeometry());
@@ -553,6 +559,7 @@ void Editor::connectAssetList(TileList *list, bool art) {
   connect(list, &TileList::menuWanted, this, [this, art](int i, QPoint g) {
     QMenu m(front());
     auto dup = m.addAction(T("duplicate")), exp = m.addAction(T("export")), pk = m.addAction(T("add to backpack"));
+    auto swap = m.addAction(T("replace with a file"));
     QAction *top = nullptr, *bottom = nullptr;
     if (addonOn("move-to-top-bottom")) {
       top = m.addAction(T("move to top"));
@@ -570,6 +577,8 @@ void Editor::connectAssetList(TileList *list, bool art) {
       duplicateAsset(art, i);
     else if (a == exp)
       exportAsset(art, i);
+    else if (a == swap)
+      replaceAsset(art, i);
     else if (a == pk)
       addToBackpack(packAsset(target()[art ? "costumes" : "sounds"].toArray()[i].toObject(), art ? "costume" : "sound"));
     else if (a == del)
@@ -986,6 +995,8 @@ void Editor::setTab(int i) {
   tab = i;
   tabs[i]->setChecked(true);
   pages->setCurrentIndex(i);
+  if (i == 1 && !artWindow)
+    paint->focusCanvas(); // so that pasting works at once
   const char *icons[] = {"code", "brush", "sound", "list"};
   for (int k = 0; k < 4; ++k)
     tabs[k]->setIcon(icon(icons[k], k == i ? theme().accent : theme().text));
