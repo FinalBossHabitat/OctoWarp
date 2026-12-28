@@ -8,7 +8,9 @@ QVector<const Category *> Workspace::visibleCategories() const {
   QVector<const Category *> out;
   for (auto c : categories())
     if ((c->id != "list" || addonFlag("data-category-tweaks-v2", "separateListCategory")) &&
-        (!c->extension || extensions.contains(c->id)))
+        (!c->extension || extensions.contains(c->id)) &&
+        // A project with tables always has their blocks.
+        (c->id != "table" || addonOn("tables") || std::any_of(data.begin(), data.end(), [](auto &d) { return d.kind == TableData; })))
       out << c;
   return out;
 }

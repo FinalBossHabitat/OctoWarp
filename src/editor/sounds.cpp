@@ -152,6 +152,67 @@ SoundEditor::SoundEditor(Mixer &m, QWidget *parent) : QWidget(parent), mixer(m) 
   };
   tool(controls, "louder", T("Louder"), [=, this] { apply(T("Louder"), gain(1.25f)); });
   tool(controls, "softer", T("Softer"), [=, this] { apply(T("Softer"), gain(.75f)); });
+  auto speed = [](double f) {
+    return [f](std::vector<float> &d, int ch, int) {
+      auto n = qint64(d.size()) / ch;
+      auto m = qMax<qint64>(1, qint64(double(n) / f));
+      std::vector<float> out(size_t(m * ch));
+      for (qint64 i = 0; i < m; ++i) {
+        double at = double(i) * f;
+        auto k = qMin(n - 1, qint64(at)), next = qMin(n - 1, k + 1);
+        float t = float(at - double(k));
+        for (int c = 0; c < ch; ++c)
+          out[size_t(i * ch + c)] = d[size_t(k * ch + c)] * (1 - t) + d[size_t(next * ch + c)] * t;
+      }
+      d = std::move(out);
+    };
+  };
+  tool(controls, "faster", T("Faster"), [=, this] { apply(T("Faster"), speed(1.25)); });
+  tool(controls, "slower", T("Slower"), [=, this] { apply(T("Slower"), speed(.8)); });
+  tool(controls, "mute", T("Mute"), [=, this] { apply(T("Mute"), gain(0)); });
+  auto fade = [](bool in) {
+    return [in](std::vector<float> &d, int ch, int) {
+      auto n = d.size() / size_t(ch);
+      for (size_t i = 0; i < d.size(); ++i) {
+        float f = float(i / size_t(ch)) / float(n);
+        d[i] *= in ? f : 1 - f;
+      }
+    };
+  };
+  tool(controls, "fadein", T("Fade in"), [=, this] { apply(T("Fade in"), fade(true)); });
+  tool(controls, "fadeout", T("Fade out"), [=, this] { apply(T("Fade out"), fade(false)); });
+  tool(controls, "reverse", T("Reverse"), [this] {
+    apply(T("Reverse"), [](std::vector<float> &d, int ch, int) {
+      auto n = d.size() / size_t(ch);
+      for (size_t i = 0; i < n / 2; ++i)
+        for (size_t c = 0; c < size_t(ch); ++c)
+          std::swap(d[i * size_t(ch) + c], d[(n - 1 - i) * size_t(ch) + c]);
+    });
+  });
+  tool(controls, "robot", T("Robot"), [this] {
+    apply(T("Robot"), [](std::vector<float> &d, int ch, int rate) {
+      for (size_t i = 0; i < d.size(); ++i)
+        d[i] = qBound(-1.f, d[i] * float(std::sin(2 * M_PI * 50 * double(i / size_t(ch)) / rate)) * 1.3f, 1.f);
+    });
+  });
+  tool(controls, "echo", T("Echo"), [this] {
+    apply(T("Echo"), [](std::vector<float> &d, int ch, int rate) {
+      auto step = size_t(rate / 5) * size_t(ch);
+      d.resize(d.size() + step * 3, 0);
+      for (size_t i = step; i < d.size(); ++i)
+        d[i] = qBound(-1.f, d[i] + d[i - step] * .45f, 1.f);
+    });
+  });
+  static const QHash<QString, QString> pieces = {{"undo", "undo"}, {"redo", "undo"}, {"copy", "clipboard"}, {"paste", "clipboard"}, {"addsound", "new"},
+                                                 {"trash", "delete"}, {"trim", "trim"}, {"louder", "volume"}, {"softer", "volume"},
+                                                 {"faster", "speed"}, {"slower", "speed"}, {"mute", "mute"}, {"fadein", "fade"}, {"fadeout", "fade"},
+                                                 {"reverse", "reverse"}, {"robot", "effects"}, {"echo", "effects"}};
+  for (auto &i : icons)
+    makePiece(i.first, "sound-buttons/" + pieces.value(i.second));
+  orderLayout(row, "sound-tools");
+  orderLayout(controls, "sound-effects");
+  if (addonOn("editor-compact"))
+    compactTools(effects, true);
   info = new QLabel;
   info->setObjectName("hint");
   l->addWidget(info);
@@ -347,3 +408,13 @@ bool SoundEditor::eventFilter(QObject *o, QEvent *e) {
   }
   return false;
 }
+
+static const Korean texts{
+    {"Faster", "빠르게"},
+    {"Slower", "느리게"},
+    {"Fade in", "점점 크게"},
+    {"Fade out", "점점 작게"},
+    {"Reverse", "뒤집기"},
+    {"Robot", "로봇"},
+    {"Echo", "울림"},
+};

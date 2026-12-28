@@ -90,6 +90,7 @@ struct Merger {
       return block;
     o.remove("x");
     o.remove("y");
+    o.remove("folded");
     return o;
   }
   // Whether the blocks hang together the way they say they do.

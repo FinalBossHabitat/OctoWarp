@@ -36,7 +36,7 @@ Every push builds a Windows version on GitHub. Download `OctoWarp-Windows` from 
 
 ## What it does
 
-- **Code:** drag, snap, nest, copy, comment and run blocks. Right-click a block to switch it to a similar one. Variables, lists, tables, messages and custom blocks, including `return`. Find bar and backpack. A Variables tab shows every value.
+- **Code:** drag, snap, nest, copy, comment and run blocks. Right-click a block to switch it to a similar one. Variables, lists, tables, messages and custom blocks, including `return`. Find bar, and a backpack that is off at first. The script list beside the script area shows every script of the sprite by kind and jumps to it. Every script stands on a tinted area with its comment above it, and scripts and blocks with others inside can be folded. A Variables tab shows every value.
 - **Core blocks beyond Scratch:** temporary variables (Variables), stretch (Looks), extra maths (Operators) and Clones+ (Control). They save under the names the TurboWarp extensions use, with the addresses TurboWarp loads them from.
 - **Tables:** rows and columns of values with their own blocks, stage monitors, a grid editor, loops over rows and columns, column maths, and CSV and JSON import and export.
 - **Running:** the core Scratch blocks plus Pen, Music, Text to Speech, Makey Makey and the TurboWarp blocks. Clones, monitors, turbo mode, pause, custom frame rate, interpolation, custom stage size and removable limits.
@@ -44,9 +44,9 @@ Every push builds a Windows version on GitHub. Download `OctoWarp-Windows` from 
 - **Colors and fonts:** pick colors as HSB, RGB, OKHSL or hex, with opacity. Uploaded fonts are saved in the project and shared by all costumes. When a project uses a font that this computer does not have, OctoWarp tries the same font under its other names, then offers to add it from a file or from Google Fonts.
 - **Sounds:** upload or record with a microphone, trim and change the volume. Opens WAV, MP3, OGG and FLAC. New and edited sounds are saved as MP3.
 - **Layers:** a tree of the groups and shapes of a vector costume. Select, rename, hide, and drag to reorder or regroup.
-- **Stage:** drawn by the graphics card, with a fallback to the processor. The full screen button fills the window with it. The button beside that one shows or hides the frames per second, the number of clones and the mouse position. Drag the divider next to it to change its size; double-click it for the real size.
+- **Stage:** drawn by the graphics card, with a fallback to the processor. The full screen button fills the window with it. Addons show the frames per second, the number of clones and the mouse position beside the stop button. Drag the divider next to it to change its size; double-click it for the real size.
 - **Settings > Size, scrolling and graphics:** size of the interface (fits the screen at first), scrolling speed, graphics card, smooth edges, sharp pen lines, soft bitmaps and smoother movement.
-- **Addons:** on or off in the Addons window. The defaults come from `resources/addons.json`, a TurboWarp addon settings file, and other settings files can be imported.
+- **Addons:** on or off in the Addons window. Four modes choose how much there is: compact, simple (like Scratch), standard (like TurboWarp with its addons) and everything (with what only OctoWarp has). Newcomers start with the simple one. "Arrange" in the menu bar changes the window by hand: click a button to hide it or show it again, drag it to change the order, and drag the stage, the script list or the parts of the costume editor to another side. The defaults come from `resources/addons.json`, a TurboWarp addon settings file, and other settings files can be imported.
 - **Languages:** English and Korean.
 - **Open from the web:** File > Open from a web address takes the address of an `.sb3` file (also GitHub, Dropbox and Google Drive pages), or the address or number of a shared Scratch project. `octowarp https://...` does the same.
 - **Versions and working together:** see below.

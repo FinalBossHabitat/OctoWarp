@@ -32,16 +32,16 @@ add_executable(octowarp WIN32
     src/runtime/tables.cpp src/runtime/targets.cpp src/runtime/value.cpp src/runtime/vm.cpp
     src/runtime/vmproject.cpp src/runtime/web.cpp
   src/blocks/blockedit.cpp src/blocks/blockinputs.cpp src/blocks/blocktools.cpp src/blocks/blockview.cpp
-    src/blocks/nativespecs.cpp src/blocks/palette.cpp src/blocks/specs.cpp src/blocks/workspace.cpp
+    src/blocks/nativespecs.cpp src/blocks/outline.cpp src/blocks/palette.cpp src/blocks/specs.cpp src/blocks/workspace.cpp
     src/blocks/workspacemenus.cpp src/blocks/workspacemouse.cpp src/blocks/workspacepaint.cpp
   src/stage/gpu.cpp src/stage/stage.cpp
   src/costumes/canvas.cpp src/costumes/canvasactions.cpp src/costumes/canvasmouse.cpp src/costumes/canvaspaint.cpp
     src/costumes/canvaspoints.cpp src/costumes/layers.cpp src/costumes/linewidths.cpp src/costumes/paint.cpp
     src/costumes/strokes.cpp src/costumes/vectortools.cpp
-  src/editor/addonsdialog.cpp src/editor/assets.cpp src/editor/backpack.cpp src/editor/blockdialog.cpp
+  src/editor/addonsdialog.cpp src/editor/arrange.cpp src/editor/assets.cpp src/editor/backpack.cpp src/editor/blockdialog.cpp
     src/editor/costumebatch.cpp src/editor/download.cpp src/editor/editor.cpp src/editor/extensionlibrary.cpp
     src/editor/fonts.cpp src/editor/git.cpp src/editor/layout.cpp
-    src/editor/projectdata.cpp src/editor/recorder.cpp src/editor/recovery.cpp src/editor/settings.cpp src/editor/sounds.cpp src/editor/tableeditor.cpp
+    src/editor/projectdata.cpp src/editor/recorder.cpp src/editor/recovery.cpp src/editor/scriptlist.cpp src/editor/settings.cpp src/editor/sounds.cpp src/editor/tableeditor.cpp
     src/editor/tilelist.cpp src/editor/variables.cpp)
 target_include_directories(octowarp PRIVATE src)
 # The headers of Qt take most of the time, so they are compiled only once.

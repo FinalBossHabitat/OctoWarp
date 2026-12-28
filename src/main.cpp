@@ -213,6 +213,371 @@ struct SelfTest {
     e.setTab(0);
     return json() == whole;
   }
+  // Scripts fold, their comments stand above them, and both travel along.
+  static bool folding(Editor &e, const QString &shot) {
+    auto json = [&] { e.vm.flush(e.project); return e.project.json(); };
+    const auto whole = json();
+    auto &w = *e.workspace;
+    e.edit("Fold test", e.current, [&] {
+      auto all = e.target()["blocks"].toObject();
+      auto notes = e.target()["comments"].toObject();
+      const char *ops[] = {"control_start_as_clone", "control_forever", "control_if_else", "motion_movesteps", "looks_say"};
+      for (int i = 0; i < 5; ++i) {
+        Obj extra;
+        auto id = QString("fold%1").arg(i);
+        all[id] = instantiate(*findSpec(ops[i]), id, extra);
+        for (auto it = extra.begin(); it != extra.end(); ++it)
+          all[it.key()] = *it;
+        blocks::placeTop(all, id, {60, 700});
+      }
+      blocks::attachNext(all, "fold0", "fold1");
+      blocks::attachStmt(all, "fold1", "SUBSTACK", "fold2");
+      blocks::attachStmt(all, "fold2", "SUBSTACK", "fold3");
+      blocks::attachStmt(all, "fold2", "SUBSTACK2", "fold4");
+      for (auto [note, block] : {std::pair{"note0", "fold0"}, std::pair{"note3", "fold3"}}) {
+        auto b = all[block].toObject();
+        b["comment"] = note;
+        all[block] = b;
+        notes[note] = Obj{{"blockId", block}, {"x", 600}, {"y", 700}, {"width", 200}, {"height", 200}, {"minimized", false}, {"text", "mine"}};
+      }
+      e.target()["blocks"] = all;
+      e.target()["comments"] = notes;
+    });
+    const auto before = json();
+    auto shown = [&](const char *id) { return bool(w.scriptOf(id)); };
+    auto note = [&](const char *id) { return std::find_if(w.notes.begin(), w.notes.end(), [&](auto &n) { return n.id == id; }); };
+    auto mouse = [&](QEvent::Type type, QPointF world, Qt::MouseButtons held) {
+      auto at = w.toScreen(world);
+      QMouseEvent m(type, at, w.mapToGlobal(at), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, held, Qt::NoModifier);
+      QCoreApplication::sendEvent(&w, &m);
+    };
+    auto arrow = [&](const char *id) {
+      auto s = w.scriptOf(id);
+      return s->pos + s->find(id)->foldRect().center();
+    };
+    auto click = [&](QPointF at) {
+      mouse(QEvent::MouseButtonPress, at, Qt::LeftButton);
+      mouse(QEvent::MouseButtonRelease, at, Qt::NoButton);
+    };
+    // Changing a value does not select its block, and comments keep their size.
+    w.reveal("fold3");
+    auto s = w.scriptOf("fold3");
+    auto v = s->find("fold3");
+    auto number = std::find_if(v->items.begin(), v->items.end(), [](auto &i) { return i.kind == ViewItem::Literal; });
+    click(s->pos + v->pos + number->rect.center());
+    bool values = w.editor && w.selected.isEmpty();
+    w.closeEditor();
+    w.reveal("fold0");
+    QCoreApplication::processEvents();
+    e.grab().save(shot + "-area.png");
+    click(note("note0")->rect.center() + QPointF(0, 10));
+    QCoreApplication::processEvents();
+    e.grab().save(shot + "-note.png");
+    values = values && w.editor && w.editor->font().pixelSize() == blockFont(14 * w.zoom, 400).pixelSize();
+    w.closeEditor();
+    // Nothing moves while the project is paused.
+    auto &sprite = *e.vm.targetFor(e.current);
+    const double wasX = sprite.x;
+    sprite.x += 40;
+    e.vm.setPaused(true);
+    e.vm.step();
+    values = values && sprite.lastX == sprite.x;
+    e.vm.setPaused(false);
+    sprite.x = wasX;
+    bool ok = values && note("note0")->above && note("note0")->rect.bottom() < w.scriptOf("fold0")->pos.y() && !note("note3")->above;
+    click(arrow("fold2"));
+    ok = ok && shown("fold2") && !shown("fold3") && !shown("fold4") && note("note3") == w.notes.end();
+    e.grab().save(shot + "-foldin.png");
+    w.reveal("fold4"); // finding a hidden block shows it
+    ok = ok && shown("fold4") && json() == before;
+    click(arrow("fold0"));
+    ok = ok && shown("fold0") && !shown("fold1");
+    e.grab().save(shot + "-fold.png");
+    // The comment above moves the whole script, folded blocks included.
+    auto grip = note("note0")->rect.topLeft() + QPointF(60, 10);
+    mouse(QEvent::MouseButtonPress, grip, Qt::LeftButton);
+    mouse(QEvent::MouseMove, grip + QPointF(30, 20), Qt::LeftButton);
+    mouse(QEvent::MouseMove, grip + QPointF(90, 60), Qt::LeftButton);
+    mouse(QEvent::MouseButtonRelease, grip + QPointF(90, 60), Qt::NoButton);
+    auto all = e.target()["blocks"].toObject(), notes = e.target()["comments"].toObject();
+    ok = ok && all["fold0"].toObject()["x"].toInt() == 150 && all["fold0"].toObject()["y"].toInt() == 760 && all["fold0"].toObject()["next"] == "fold1" &&
+         notes["note0"].toObject()["x"].toInt() == 690 && notes["note3"].toObject()["y"].toInt() == 760 && note("note0")->rect.bottom() < 760;
+    click(arrow("fold0"));
+    ok = ok && shown("fold4");
+    w.foldAll(true);
+    ok = ok && !shown("fold1");
+    w.foldAll(false);
+    ok = ok && shown("fold4");
+    w.setAreas(false);
+    ok = ok && !note("note0")->above && note("note0")->rect.x() == 690;
+    w.setAreas(true);
+    while (json() != whole && e.position > 0)
+      e.undo();
+    return ok && json() == whole;
+  }
+  // The arrow below a selection turns it, and its box is away meanwhile.
+  static bool turning(Editor &e, const QString &shot) {
+    auto c = e.paint->canvas;
+    const int position = e.position;
+    e.paint->setTool("select");
+    for (int i = 0; i < c->doc.items.size(); ++i)
+      c->selected << i;
+    c->update();
+    c->grab().save(shot + "-turn.png");
+    auto mouse = [&](QEvent::Type type, QPointF at, Qt::MouseButtons held) {
+      QMouseEvent m(type, at, c->mapToGlobal(at), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, held, Qt::NoModifier);
+      QCoreApplication::sendEvent(c, &m);
+    };
+    const auto box = c->selectionBox();
+    const auto middle = c->view().map(box.center()), grip = c->handles(box)[8];
+    const auto side = middle - QPointF(grip.y() - middle.y(), 0);
+    mouse(QEvent::MouseButtonPress, grip, Qt::LeftButton);
+    mouse(QEvent::MouseMove, side + QPointF(0, 60), Qt::LeftButton);
+    c->grab().save(shot + "-turning.png");
+    mouse(QEvent::MouseMove, side, Qt::LeftButton);
+    const auto now = c->selectionBox();
+    bool ok = std::abs(now.width() - box.height()) < 1 && std::abs(now.height() - box.width()) < 1;
+    mouse(QEvent::MouseButtonRelease, side, Qt::NoButton);
+    c->grab().save(shot + "-turned.png");
+    c->forget();
+    while (e.position > position)
+      e.undo();
+    for (int i = 0; i < 4; ++i)
+      QCoreApplication::processEvents();
+    return ok;
+  }
+  // The parts of the costume editor go where the addons say, and features can be switched off.
+  static bool arranging(Editor &e, const QString &shot) {
+    const auto kept = addonSettings();
+    auto settle = [] {
+      for (int i = 0; i < 4; ++i)
+        QCoreApplication::processEvents();
+    };
+    auto left = [&](QWidget *w) { return w->mapTo(&e, QPoint()).x(); };
+    e.setTab(1);
+    e.paint->settings.setValue("layers", true);
+    e.paint->showSide();
+    settle();
+    const auto shown = [&] {
+      int n = 0;
+      for (auto b : e.paint->findChildren<QToolButton *>())
+        n += b->isVisible();
+      return n;
+    };
+    const int all = shown();
+    bool ok = left(e.costumes) < left(e.paint) && left(e.paint->tools["brush"]) < left(e.paint->canvas) && left(e.paint->side) > left(e.paint->canvas) &&
+              e.scriptButton->isVisible();
+    e.grab().save(shot + "-paint.png");
+    ok = ok && turning(e, shot);
+    setAddonValue("paint-layout", "tools", "right");
+    setAddonValue("paint-layout", "panel", "left");
+    setAddonValue("paint-layout", "list", "right");
+    e.applyTheme();
+    settle();
+    ok = ok && left(e.costumes) > left(e.paint) && left(e.paint->tools["brush"]) > left(e.paint->canvas) && left(e.paint->side) < left(e.paint->canvas) && shown() == all;
+    e.grab().save(shot + "-paintright.png");
+    setAddonValue("paint-layout", "tools", "top");
+    setAddonOn("editor-compact", true);
+    for (auto key : {"pen", "polygon"})
+      setAddonValue("paint-tools", key, false);
+    for (auto key : {"order", "widths", "blend", "convert"})
+      setAddonValue("paint-buttons", key, false);
+    for (auto id : {"script-list", "script-areas", "block-folding"})
+      setAddonOn(id, false);
+    e.applyTheme();
+    settle();
+    ok = ok && e.paint->tools["brush"]->mapTo(&e, QPoint()).y() < e.paint->canvas->mapTo(&e, QPoint()).y() && !e.paint->tools["pen"]->isVisible() &&
+         !e.paint->convertButton->isVisible() && e.paint->tools["select"]->isVisible() && shown() == all - 6 && // the others are in a menu
+         !e.scriptButton->isVisible() &&
+         !e.workspace->showAreas && !ScriptView::folding;
+    e.grab().save(shot + "-painttop.png");
+    setAddonOn("paint-tools", false); // shows all of them again
+    e.applyTheme();
+    settle();
+    ok = ok && e.paint->tools["pen"]->isVisible();
+    importAddons(kept);
+    e.applyTheme();
+    settle();
+    // Each mode shows more than the one before it.
+    int less = 0;
+    for (int mode : {0, 1, 2, 3}) {
+      setWindowMode(mode);
+      e.applyTheme();
+      settle();
+      ok = ok && windowMode() == mode && shown() > less && e.paint->tools["brush"]->isVisible() && !addonOn("backpack") &&
+           e.pause->isVisible() == (mode > 1) && bool(e.paint->moreMenu) == (mode == 3) &&
+           addonOn("block-switching") == (mode > 1) && addonOn("script-areas") == (mode > 2) &&
+           std::ranges::any_of(e.workspace->visibleCategories(), [](auto c) { return c->id == "table"; }) == (mode > 2) && e.stats[0]->isVisible() == (mode > 1) &&
+           e.stats[1]->isVisible() == (mode > 1);
+      less = shown();
+      e.grab().save(shot + QString("-mode%1.png").arg(mode));
+      e.setTab(0);
+      settle();
+      e.grab().save(shot + QString("-modecode%1.png").arg(mode));
+      e.setTab(1);
+      settle();
+    }
+    ok = ok && e.paint->moreMenu->actions().size() == 10;
+    setPiece("pause", false);
+    ok = ok && windowMode() == -1;
+    resetAddons();
+    ok = ok && windowMode() == 3; // which it remembers
+    // The window with all addons changes the mode as well.
+    QTimer::singleShot(300, &e, [&] {
+      auto dialog = QApplication::activeModalWidget();
+      if (!dialog)
+        return;
+      dialog->grab().save(shot + "-addons.png");
+      auto groups = dialog->findChild<QListWidget *>();
+      groups->setCurrentRow(groups->count() - 1);
+      settle();
+      dialog->grab().save(shot + "-addonsall.png");
+      for (auto b : dialog->findChildren<QPushButton *>())
+        if (b->text() == "Simple")
+          b->click();
+      static_cast<QDialog *>(dialog)->accept();
+    });
+    e.addonsDialog();
+    settle();
+    ok = ok && windowMode() == 1 && !e.pause->isVisible();
+    setWindowMode(3);
+    importAddons(kept);
+    e.applyTheme();
+    settle();
+    // The same with the mouse, in the window itself.
+    ok = ok && !e.packBody->isVisible() && !addonOn("backpack");
+    e.arrange();
+    settle();
+    auto middle = [&](QWidget *w) { return w->mapTo(&e, w->rect().center()); };
+    auto mouse = [&](QEvent::Type type, QPoint p) {
+      QMouseEvent m(type, p, e.mapToGlobal(p), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                    type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+      QCoreApplication::sendEvent(e.arranger, &m);
+    };
+    auto click = [&](QWidget *w) {
+      auto p = middle(w);
+      mouse(QEvent::MouseButtonPress, p);
+      mouse(QEvent::MouseButtonRelease, p);
+      settle();
+    };
+    auto drag = [&](QPoint from, QPoint to, const QString &save) {
+      mouse(QEvent::MouseButtonPress, from);
+      mouse(QEvent::MouseMove, (from + to) / 2);
+      mouse(QEvent::MouseMove, to);
+      if (!save.isEmpty())
+        e.grab().save(save);
+      mouse(QEvent::MouseButtonRelease, to);
+      settle();
+    };
+    click(e.paint->tools["pen"]);
+    click(e.pause);
+    ok = ok && !pieceOn("paint-tools/pen") && !addonOn("pause") && e.paint->tools["pen"]->isVisible();
+    static_cast<QWidget *>(e.arranger)->repaint();
+    e.grab().save(shot + "-arrange.png");
+    // The menu with more tools is open where its button is, and nowhere else.
+    auto more = [&](const QString &key) {
+      for (auto b : e.paint->moreBox->findChildren<QToolButton *>())
+        if (b->property("piece") == "paint-buttons/" + key)
+          return b;
+      return static_cast<QToolButton *>(nullptr);
+    };
+    QElapsedTimer wait;
+    wait.start();
+    while (wait.elapsed() < 100)
+      QCoreApplication::processEvents();
+    ok = ok && e.paint->moreBox->isVisible() && e.paint->canvas->geometry().contains(e.paint->moreBox->geometry()) &&
+         e.paint->side->findChildren<QToolButton *>().isEmpty();
+    e.grab().save(shot + "-arrangemore.png");
+    drag(middle(more("blend")), middle(more("optimize")) - QPoint(0, 8), {});
+    ok = ok && e.paint->moreTools().first().key == "blend";
+    click(more("layers"));
+    ok = ok && !pieceOn("paint-buttons/layers") && !e.paint->side->isVisible();
+    click(more("layers"));
+    ok = ok && e.paint->side->isVisible();
+    // Pieces change places within their rows.
+    auto spot = [&](QWidget *w) { return w->mapTo(&e, QPoint()); };
+    auto end = [&](QWidget *w) { return w->mapTo(&e, QPoint(w->width() - 4, w->height() / 2)); };
+    const auto first = spot(e.paint->tools["reshape"]);
+    drag(middle(e.paint->tools["rect"]), spot(e.paint->tools["reshape"]) + QPoint(4, 20), shot + "-arrangeorder.png");
+    ok = ok && spot(e.paint->tools["rect"]) == first && pieceOn("paint-tools/rect") && left(e.fullButton) > left(e.volumeSlider);
+    drag(middle(e.fullButton), middle(e.muteButton) - QPoint(10, 0), {});
+    ok = ok && left(e.fullButton) < left(e.muteButton);
+    drag(middle(e.findBox), end(e.scriptButton), {});
+    ok = ok && left(e.findBox) > left(e.scriptButton) && e.tab == 1;
+    e.grab().save(shot + "-arrangeordered.png");
+    auto corner = e.paint->mapTo(&e, QPoint());
+    drag(middle(e.paint->tools["select"]), corner + QPoint(e.paint->rect().right() - 30, e.paint->rect().center().y()), shot + "-arrangedrag.png");
+    ok = ok && piecePlace("paint-layout/tools") == "right" && left(e.paint->tools["brush"]) > left(e.paint->canvas);
+    drag(middle(e.sprites), QPoint(30, e.height() / 2), {});
+    ok = ok && addonOn("editor-stage-left") && left(e.stage) < left(e.paint);
+    e.grab().save(shot + "-arrangeleft.png");
+    // The explanation can be moved away, and hides what is below it from the mouse.
+    auto card = e.arranger->findChild<QFrame *>("panel");
+    const auto before = addonSettings();
+    const auto was = card->pos();
+    drag(was + QPoint(60, 6), was + QPoint(100, 146), {});
+    ok = ok && card->pos() == was + QPoint(40, 140) && addonSettings() == before;
+    click(e.tabs[0]);
+    ok = ok && e.tab == 0 && e.arranger;
+    e.grab().save(shot + "-arrangecode.png");
+    click(e.tabs[2]);
+    auto clip = std::make_shared<Clip>();
+    clip->rate = 8000;
+    clip->channels = 1;
+    clip->data.assign(8000, .3f);
+    e.sound->setSound("tone", clip);
+    settle();
+    ClipP heard;
+    auto listening = QObject::connect(e.sound, &SoundEditor::edited, [&](ClipP c) { heard = c; });
+    auto effect = [&](const QString &name) {
+      e.sound->setSound("tone", clip);
+      heard = nullptr;
+      for (auto b : e.sound->findChildren<QToolButton *>())
+        if (b->text() == name)
+          b->click();
+      return heard ? heard->data : std::vector<float>();
+    };
+    auto same = [](float a, float b) { return std::fabs(a - b) < .01f; };
+    ok = ok && effect("Faster").size() == 6400 && effect("Slower").size() == 10000 && effect("Echo").size() == 12800 && effect("Robot").size() == 8000 &&
+         effect("Reverse") == clip->data;
+    auto in = effect("Fade in"), out = effect("Fade out"), quiet = effect("Mute");
+    ok = ok && in.size() == 8000 && same(in[0], 0) && same(in[7999], .3f) && out.size() == 8000 && same(out[0], .3f) && same(out[7999], 0) &&
+         quiet.size() == 8000 && same(quiet[4000], 0);
+    QObject::disconnect(listening);
+    e.sound->setSound("tone", clip);
+    auto trim = [&] {
+      for (auto b : e.sound->findChildren<QToolButton *>())
+        if (b->property("piece") == "sound-buttons/trim")
+          return b;
+      return static_cast<QToolButton *>(nullptr);
+    };
+    click(trim());
+    ok = ok && !pieceOn("sound-buttons/trim") && pieceOn("sound-buttons/undo") && trim()->isVisible();
+    e.grab().save(shot + "-arrangesound.png");
+    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QCoreApplication::sendEvent(e.arranger, &escape);
+    settle();
+    ok = ok && !e.arranger && !::arranging() && !e.pause->isVisible();
+    e.setTab(1);
+    settle();
+    ok = ok && !e.paint->tools["pen"]->isVisible();
+    e.grab().save(shot + "-arranged.png");
+    resetPieces();
+    ok = ok && addonSettings()["addons"].toObject()["piece-order"].toObject().isEmpty() && addonOn("pause") && pieceOn("paint-tools/pen") && !addonOn("editor-stage-left") && !addonOn("backpack");
+    importAddons(kept);
+    e.setTab(0);
+    e.applyTheme();
+    settle();
+    e.paint->settings.remove("layers");
+    auto plain = [](QJsonObject all) { // without the mode that was chosen last
+      auto addons = all["addons"].toObject();
+      addons.remove("window-mode");
+      addons.remove("piece-order");
+      all["addons"] = addons;
+      return all;
+    };
+    return ok && plain(addonSettings()) == plain(kept);
+  }
   // The stage fills the window, and the line above it can be switched on and off.
   static bool stageSize(Editor &e, const QString &shot) {
     auto settle = [] {
@@ -228,7 +593,15 @@ struct SelfTest {
     e.vm.mouse(12, -34, false);
     e.layoutStage();
     settle();
-    bool ok = e.statsLabel->isVisible() && e.statsLabel->text().contains("FPS") && e.statsLabel->text().contains("x 12  y -34");
+    const auto beside = [&] { return e.statsBox->parentWidget() == e.stopButton->parentWidget(); };
+    bool ok = e.stats[0]->isVisible() && e.stats[0]->text().contains("FPS") && e.stats[2]->text() == "x 12 y -34" && beside() && e.stage->size() == small;
+    e.setStageWidth(240); // no room beside the button
+    settle();
+    ok = ok && !beside() && e.stats[2]->isVisible();
+    e.grab().save(shot + "-statssmall.png");
+    e.setStageWidth(small.width());
+    settle();
+    ok = ok && beside();
     e.grab().save(shot + "-stats.png");
     e.setFullscreen(true);
     settle();
@@ -245,7 +618,7 @@ struct SelfTest {
       setAddonOn(id, false);
     e.layoutStage();
     settle();
-    ok = ok && !e.statsLabel->isVisible() && e.size() == size && e.left->isVisible();
+    ok = ok && !e.statsBox->isVisible() && e.size() == size && e.left->isVisible();
     for (int i = 0; i < 3; ++i)
       setAddonOn(ids[i], had[i]);
     e.layoutStage();
@@ -332,6 +705,10 @@ static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
     return 6;
   if (!SelfTest::stageSize(e, args[4]))
     return 10;
+  if (!SelfTest::folding(e, args[4]))
+    return 16;
+  if (!SelfTest::arranging(e, args[4]))
+    return 17;
   if (!SelfTest::importing(e))
     return 8;
   if (!SelfTest::recording(e, args[4]))

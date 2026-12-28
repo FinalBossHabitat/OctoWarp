@@ -40,6 +40,7 @@ signals:
   void undoRequested();
   void redoRequested();
   void filesPasted(QStringList paths); // copied in a file manager
+  void arrangeWanted(); // choosing what is shown, and where
   void windowWanted(); // into a window of its own, or back
 
 protected:
@@ -48,21 +49,29 @@ protected:
 private:
   friend class PaintCanvas;
   friend class LayerTree;
-  void showSide(bool layers);
+  friend struct SelfTest;
+  void showSide();
   void onionMenu(QPoint at);
   QMenu *canvasMenu(QWidget *owner);
   void setTool(const QString &tool);
   void refresh();
   void restyle();
   void pickColor(int which); // fill, outline, 4 the page
+  void compact();
   bool gradients(bool outline) const;
   QBrush brush(bool outline, const QRectF &box) const;
   void buildCommands(QVBoxLayout *to);
-  void buildTools(QHBoxLayout *to);
+  void buildTools(QBoxLayout *to, bool across);
   void buildFooter(QHBoxLayout *to);
   void buildSide(QHBoxLayout *to);
   void buildOptions(QVBoxLayout *to);
-  void buildVectorTools(QBoxLayout *to);
+  void buildMore();
+  void openMore(QToolButton *more);
+  struct More {
+    QString key, art, label, tip;
+    bool vector; // only for shapes
+  };
+  static const QVector<More> &moreTools();
   void showOptions();
   void adopt(const VecItem &item); // takes over its colours and font
   void convert();
@@ -88,8 +97,9 @@ private:
     std::function<bool(const QString &tool, bool vector)> when;
   };
   QVector<Option> options;
-  QWidget *optionRow = nullptr, *side = nullptr, *vectorTools = nullptr, *sideTabs = nullptr;
-  QToolButton *toolsTab = nullptr, *layersTab = nullptr;
+  QWidget *optionRow = nullptr, *side = nullptr;
+  QFrame *moreBox = nullptr; // the open menu while arranging
+  QMenu *moreMenu = nullptr;
   LayerTree *layers = nullptr;
   QString lastFamily = "Sans Serif";
   QColor fill2 = QColor("#ffffff"), stroke2 = QColor("#ffffff");
@@ -156,6 +166,7 @@ protected:
 
 private:
   friend class LayerTree;
+  friend struct SelfTest;
   static constexpr double res = 2; // bitmap pixels per stage unit
   double scale() const;
   QPointF toDoc(QPointF p) const;

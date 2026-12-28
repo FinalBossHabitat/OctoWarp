@@ -102,21 +102,36 @@ void Workspace::mousePressEvent(QMouseEvent *e) {
         commit(T("Delete comment"));
         return;
       }
+      if (notes[i].above) { // it is moved with its script
+        pressBlock = notes[i].block;
+        pressShift = pressAlt = false;
+        pressNote = true;
+        mode = Pressed;
+        return;
+      }
       mode = MovingNote;
-    } else if (pos.x() > r.right() - 14 && pos.y() > r.bottom() - 14)
+    } else if (!notes[i].above && pos.x() > r.right() - 14 && pos.y() > r.bottom() - 14)
       mode = SizingNote;
     else
       editComment(i);
     noteGrab = toWorld(pos) - notes[i].rect.topLeft();
     return;
   }
+  if (auto id = foldAt(toWorld(pos)); !id.isEmpty()) {
+    toggleFold(id);
+    return;
+  }
   BlockView *b = nullptr;
   if (scriptAt(toWorld(pos), &b)) {
     pressBlock = b->id;
+    pressNote = false;
     pressShift = addonOn("block-cherry-picking") &&
                  bool(e->modifiers() & Qt::ControlModifier) != addonFlag("block-cherry-picking", "invertDrag");
     pressAlt = addonOn("block-duplicate") && e->modifiers() & Qt::AltModifier;
-    selected = b->id;
+    // Someone changing a value does not mean the block around it.
+    auto item = ScriptView::itemAt(b, toWorld(pos) - scriptOf(b->id)->pos);
+    bool value = item && (item->kind == ViewItem::Literal || item->kind == ViewItem::Menu || item->kind == ViewItem::FieldMenu);
+    selected = value ? QString() : b->id;
     mode = Pressed;
     update();
     return;
@@ -200,12 +215,12 @@ void Workspace::mouseMoveEvent(QMouseEvent *e) {
       if (auto f = flyAt(pos); f && f->kind == FlyItem::Block &&
                                !(f->check && (pos.x() - columnW) / flyZoom < 36))
         shape = Qt::OpenHandCursor;
-    } else if (z >= 0)
+    } else if (z >= 0 || !foldAt(toWorld(pos)).isEmpty())
       shape = Qt::PointingHandCursor;
     else if (BlockView *b = nullptr; auto s = scriptAt(toWorld(pos), &b)) {
       auto item = ScriptView::itemAt(b, toWorld(pos) - s->pos);
-      shape = item && item->kind == ViewItem::Literal && item->literal != 9
-                  ? Qt::IBeamCursor : Qt::OpenHandCursor;
+      shape = item && item->kind == ViewItem::Literal && item->literal != 9 ? Qt::IBeamCursor
+              : item && item->kind == ViewItem::Fold ? Qt::PointingHandCursor : Qt::OpenHandCursor;
     }
     setCursor(shape);
     break;
@@ -244,14 +259,15 @@ void Workspace::mouseReleaseEvent(QMouseEvent *e) {
     endDrag(pos, e->globalPosition().toPoint());
   } else if (was == MovingNote || was == SizingNote)
     saveComments();
-  else if (was == Pressed) {
+  else if (was == Pressed && !pressNote) {
     auto world = toWorld(pos);
     BlockView *b = nullptr;
     auto s = scriptAt(world, &b);
     if (!s)
       return;
-    if (auto item = ScriptView::itemAt(b, world - s->pos);
-        item && item->kind != ViewItem::BoolSlot && item->kind != ViewItem::Icon &&
+    if (auto item = ScriptView::itemAt(b, world - s->pos); item && item->kind == ViewItem::Fold)
+      toggleFold(b->id);
+    else if (item && item->kind != ViewItem::BoolSlot && item->kind != ViewItem::Icon &&
         item->kind != ViewItem::Arg) {
       QRectF r(toScreen(s->pos + b->pos + item->rect.topLeft()), item->rect.size() * zoom);
       editItem(b->id, *item, r, zoom);
@@ -401,6 +417,7 @@ void Workspace::beginDrag(QPointF pos) {
     }
   }
   selected.clear();
+  dragFrom = origin;
   dragOffset = toWorld(press) - origin;
   dragView = ScriptView::build(dragPart, dragRoot);
   if (!dragView->head) {
@@ -413,6 +430,7 @@ void Workspace::beginDrag(QPointF pos) {
   rebuild();
   blocks = full;
   notes = keepNotes;
+  dragView->pos = dragFrom;
   mode = Dragging;
   setCursor(Qt::ClosedHandCursor);
   updateDrag(pos);
@@ -476,7 +494,8 @@ Workspace::Target Workspace::findTarget() {
       if (b->reporter() || b->prototype)
         continue;
       auto p = s->pos + b->pos;
-      if (accepts && b->shape != Shape::Cap && better(p + QPointF(0, b->h), at) &&
+      bool closed = b->folded && b->shape == Shape::Hat; // what follows is out of sight
+      if (accepts && !closed && b->shape != Shape::Cap && better(p + QPointF(0, b->h), at) &&
           (open || wraps || !b->next))
         best = {Target::Next, b->id, {}, p + QPointF(0, b->h), {}, {}};
       if (accepts)
@@ -494,7 +513,11 @@ Workspace::Target Workspace::findTarget() {
   return best;
 }
 void Workspace::updateDrag(QPointF pos) {
+  auto from = dragView->pos;
   dragView->pos = toWorld(pos) - dragOffset;
+  for (auto &n : notes) // comments go along with their blocks
+    if (dragPart.contains(n.block))
+      n.rect.translate(dragView->pos - from);
   auto was = target;
   target = pos.x() > paletteWidth() && rect().contains(pos.toPoint()) ? findTarget() : Target{};
   if (target.kind != was.kind || target.block != was.block || target.name != was.name) {
@@ -581,6 +604,13 @@ void Workspace::endDrag(QPointF pos, QPoint global) {
   case Target::Above: blocks::attachAbove(blocks, goal.block, dragRoot, goal.at); break;
   default: blocks::placeTop(blocks, dragRoot, view->pos); break;
   }
+  auto moved = view->pos - dragFrom;
+  for (auto it = comments.begin(); it != comments.end(); ++it)
+    if (auto o = it->toObject(); !dragNew && dragPart.contains(o["blockId"].toString()) && o["x"].isDouble()) {
+      o["x"] = std::round(o["x"].toDouble() + moved.x());
+      o["y"] = std::round(o["y"].toDouble() + moved.y());
+      *it = o;
+    }
   selected = dragRoot;
   commit(dragNew ? T("Add block") : T("Move blocks"));
 }

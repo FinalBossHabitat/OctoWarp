@@ -26,6 +26,14 @@ void drawIcon(QPainter &p, const QString &name, const QRectF &r, QColor color);
 
 // Tool buttons without their labels, for rows that would not fit otherwise.
 void compactTools(QWidget *of, bool on);
+// Marks something that people can hide, and hides it if they did.
+void makePiece(QWidget *w, const QString &piece);
+// Pieces of a row can change places. Others have a number as their key.
+void putInRow(QWidget *w, const QString &row, const QString &key);
+// Sorts what is in a finished layout.
+void orderLayout(QLayout *l, const QString &row);
+// Marks something that can be dragged to other places inside of an area.
+void makeMovable(QWidget *w, const QString &piece, QWidget *area);
 // Places widgets next to each other and continues in another row when full.
 class FlowLayout : public QLayout {
 public:

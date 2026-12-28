@@ -137,11 +137,11 @@ QRectF PaintCanvas::selectionBox() const {
   return r;
 }
 QVector<QPointF> PaintCanvas::handles(const QRectF &box) const {
-  auto r = view().mapRect(box).adjusted(-4, -4, 4, 4);
+  auto r = view().mapRect(box).normalized();
   auto c = r.center();
   return {r.topLeft(),     {c.x(), r.top()},    r.topRight(),   {r.right(), c.y()},
           r.bottomRight(), {c.x(), r.bottom()}, r.bottomLeft(), {r.left(), c.y()},
-          {c.x(), r.bottom() + 24}};
+          {c.x(), r.bottom() + 20}};
 }
 void PaintCanvas::loadGhosts() {
   ghosts = ui->onion && ui->onion->isChecked() && ui->ghosts ? ui->ghosts() : QVector<PaintEditor::Ghost>();

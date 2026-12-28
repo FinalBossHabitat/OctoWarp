@@ -92,6 +92,8 @@ void Workspace::setTarget(const Obj &target, int id, const QVector<DataItem> &d,
   if (offer)
     buildPalette();
   update();
+  if (changed && !saving)
+    emit scriptsChanged();
 }
 // Only scripts with a changed block are laid out again.
 void Workspace::rebuild(bool everything) {
@@ -141,11 +143,24 @@ void Workspace::rebuild(bool everything) {
   }
   built = blocks;
   notes.clear();
+  // Comments of blocks inside of a folded one are folded too.
+  auto hidden = [&](QString id) {
+    if (id.isEmpty() || scriptOf(id))
+      return false;
+    for (int guard = int(blocks.size()); guard > 0 && !id.isEmpty(); --guard) {
+      id = blocks.value(id).toObject()["parent"].toString();
+      if (auto s = scriptOf(id))
+        return s->find(id)->folded;
+    }
+    return false;
+  };
   for (auto it = comments.begin(); it != comments.end(); ++it) {
     auto o = it->toObject();
     Comment c;
     c.id = it.key();
     c.block = o["blockId"].toString();
+    if (hidden(c.block))
+      continue;
     c.text = o["text"].toString();
     c.minimized = o["minimized"].toBool();
     c.rect = {o["x"].toDouble(), o["y"].toDouble(), o["width"].toDouble(200),
@@ -157,6 +172,7 @@ void Workspace::rebuild(bool everything) {
       }
     notes << c;
   }
+  placeNotes();
 }
 ScriptP Workspace::scriptOf(const QString &id) const {
   for (auto &s : scripts)
@@ -195,6 +211,7 @@ void Workspace::commit(const QString &label) {
           saving = false;
   emit edited(label, blocks, comments);
   saving = false;
+  emit scriptsChanged();
 }
 void Workspace::setGlow(const QSet<QString> &ids) {
   if (ids == glow)
@@ -209,6 +226,22 @@ void Workspace::showReport(const QString &block, const QString &text) {
 }
 void Workspace::reveal(const QString &id) {
   auto s = scriptOf(id);
+  if (!s) { // it may be inside of a folded block
+    bool opened = false;
+    auto up = id;
+    for (int guard = int(blocks.size()); guard > 0 && !up.isEmpty(); --guard) {
+      auto b = blocks.value(up).toObject();
+      if (up != id && b.contains("folded")) {
+        b.remove("folded");
+        blocks[up] = b;
+        opened = true;
+      }
+      up = b["parent"].toString();
+    }
+    if (opened)
+      commit(T("Unfold"));
+    s = scriptOf(id);
+  }
   if (!s)
     return;
   auto v = s->find(id);
@@ -239,10 +272,12 @@ void Workspace::resetZoom() { zoomBy(.675 / zoom); }
 void Workspace::saveComments() {
   for (auto &n : notes) {
     auto o = comments.value(n.id).toObject();
-    o["x"] = n.rect.x();
-    o["y"] = n.rect.y();
-    o["width"] = n.rect.width();
-    o["height"] = n.rect.height();
+    if (!n.above) {
+      o["x"] = n.rect.x();
+      o["y"] = n.rect.y();
+      o["width"] = n.rect.width();
+      o["height"] = n.rect.height();
+    }
     o["minimized"] = n.minimized;
     o["text"] = n.text;
     comments[n.id] = o;
@@ -269,10 +304,12 @@ void Workspace::editComment(int index) {
   auto r = commentScreen(notes[index]);
   auto e = new QPlainTextEdit(notes[index].text, this);
   editor = e;
-  e->setStyleSheet("QPlainTextEdit{background:#fef49c;color:#575e75;border:0;border-radius:0;}");
+  e->setStyleSheet(QString("QPlainTextEdit{background:#fef49c;color:#575e75;border:0;border-radius:0;padding:0;font-size:%1px;font-weight:400;}")
+                       .arg(blockFont(14 * zoom, 400).pixelSize()));
   e->setFont(blockFont(14 * zoom, 400));
+  e->document()->setDocumentMargin(0); // the text stays where it is drawn
   e->setPlaceholderText(T("Say something..."));
-  e->setGeometry(r.adjusted(5 * zoom, 34 * zoom, -5 * zoom, -8 * zoom).toAlignedRect());
+  e->setGeometry(r.adjusted(10 * zoom, 40 * zoom, -10 * zoom, -4 * zoom).toAlignedRect());
   e->show();
   e->setFocus();
   finishEdit = [this, e, id] {

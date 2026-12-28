@@ -8,6 +8,10 @@ struct DataItem {
   bool global = false;
 };
 
+// What a block says, with the blocks inside of it down to some depth.
+QString blockText(const Obj &all, const Obj &block, int depth = 0);
+const char *scriptGroup(int group);
+
 QString keyName(QKeyEvent *e); // as the key blocks call it
 
 // Palette and script area in one widget, so blocks can be dragged across.
@@ -35,7 +39,15 @@ public:
   Obj currentBlocks() const { return blocks; }
   QString selectedBlock() const { return selected; }
   void selectBlock(const QString &id) { selected = id; update(); }
-  void cleanUp();
+  enum Group { Start, Messages, Clones, Events, Custom, Loose };
+  struct Script {
+    QString root, name, op;
+    int group;
+  };
+  QVector<Script> outline() const; // sorted by group and name
+  void setAreas(bool on); // a tinted area behind every script
+  void toggleFold(const QString &block);
+  void foldAll(bool fold);
   void deleteSelected();
   void zoomBy(double f);
   void resetZoom();
@@ -52,10 +64,13 @@ signals:
   void request(QString action, QString argument); // new-variable, rename-variable...
   void monitorToggled(QString op, QString id, QJsonObject params, bool on);
   void extensionsWanted();
+  void scriptsChanged();
+  void listWanted();
   void undoRequested();
   void redoRequested();
 
 protected:
+  friend struct SelfTest;
   void paintEvent(QPaintEvent *) override;
   void resizeEvent(QResizeEvent *) override;
   void mousePressEvent(QMouseEvent *e) override;
@@ -85,6 +100,7 @@ private:
     QString id, block, text;
     QRectF rect;
     bool minimized = false;
+    bool above = false; // placed above its script, not where the project says
   };
   struct Target {
     enum Kind { None, Next, Stmt, Input, Above } kind = None;
@@ -103,6 +119,9 @@ private:
   void clampScroll();
   ScriptP scriptAt(QPointF world, BlockView **block) const;
   ScriptP scriptOf(const QString &block) const;
+  void placeNotes();
+  QRectF areaOf(const ScriptView &s) const;
+  QString foldAt(QPointF world) const;
   void beginDrag(QPointF pos);
   void updateDrag(QPointF pos);
   void endDrag(QPointF pos, QPoint global);
@@ -154,6 +173,8 @@ private:
   QStringList extensions;
   std::vector<ScriptP> scripts;
   QVector<Comment> notes;
+  bool showAreas = true;
+  QHash<QString, QRectF> areas; // of scripts with comments above them
   std::vector<FlyItem> fly;
   double flyHeight = 0, flyScroll = 0;
   double columnScroll = 0; // of the categories, when they do not all fit
@@ -172,7 +193,7 @@ private:
               SizingNote, FlyPressed } mode = Idle;
   QPointF press, last;
   QString pressBlock;
-  bool pressShift = false, pressAlt = false;
+  bool pressShift = false, pressAlt = false, pressNote = false;
   FlyItem *pressFly = nullptr;
   int hoverFly = -1; // a palette block too long for the palette, shown whole
   int noteIndex = -1;
@@ -182,6 +203,7 @@ private:
   QString dragRoot;
   ScriptP dragView, preview;
   QString previewRoot;
+  QPointF dragFrom;   // where the dragged script was
   QPointF dragOffset; // cursor to script origin, world units
   bool dragNew = false;
   Target target;

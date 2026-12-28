@@ -140,16 +140,31 @@ void PaintCanvas::drawSelection(QPainter &p) const {
         p.drawEllipse(v.map(k.at), on ? 6 : 5, on ? 6 : 5);
       });
     }
-  } else if (auto box = selectionBox(); !box.isEmpty() && tool == "select") {
+  } else if (auto box = selectionBox(); !box.isEmpty() && tool == "select" && mode != Rotate) { // as in Scratch, nothing is around it while it turns
     p.setPen(QPen(blue, 1.4));
     p.setBrush(Qt::NoBrush);
-    p.drawRect(v.mapRect(box).adjusted(-4, -4, 4, 4));
-    auto h = handles(box);
-    if (vector)
+    p.drawRect(v.mapRect(box));
+    if (vector) {
+      auto h = handles(box);
+      // An arrow to both sides hangs below, to turn it.
+      p.setPen(QPen(blue, 2, Qt::SolidLine, Qt::FlatCap));
       p.drawLine(h[5], h[8]);
-    p.setBrush(Qt::white);
-    for (int i = 0; i < (vector ? 9 : 0); ++i)
-      p.drawEllipse(h[i], 4.5, 4.5);
+      QPainterPath bow(h[8] + QPointF(-7, -2));
+      bow.quadTo(h[8] + QPointF(0, 5), h[8] + QPointF(7, -2));
+      p.setPen(QPen(blue, 2.6, Qt::SolidLine, Qt::FlatCap));
+      p.drawPath(bow);
+      p.setPen(QPen(blue, 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      p.setBrush(blue);
+      for (int side : {-1, 1})
+        p.drawPolygon(QPolygonF{h[8] + QPointF(side * 9, -5), h[8] + QPointF(side * 9, 1), h[8] + QPointF(side * 3.5, -5)});
+      p.setPen(Qt::NoPen);
+      for (int i = 0; i < 8; ++i) {
+        p.setBrush(QColor(0, 0, 0, 30));
+        p.drawEllipse(h[i], 5.5, 5.5);
+        p.setBrush(blue);
+        p.drawEllipse(h[i], 4, 4);
+      }
+    }
   }
   if (mode == Marquee) {
     p.setPen(QPen(blue, 1, Qt::DashLine));

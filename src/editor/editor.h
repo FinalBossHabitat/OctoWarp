@@ -66,6 +66,9 @@ private:
   QWidget *buildLeft();
   void buildTabs(QVBoxLayout *to);
   void buildWorkspace();
+  QWidget *buildScriptList();
+  void showScriptList(bool on);
+  void refreshScriptList();
   AddButton *addAssetPage(TileList *&list, const QString &icon, QWidget *editor);
   void buildCostumePage();
   void moveCostumes(bool away); // into a window of their own, or back into the tab
@@ -81,6 +84,7 @@ private:
   QWidget *buildSpritePanel();
   QWidget *buildStagePanel();
   void applyTheme();
+  void arrange(); // choosing in the window itself what is shown, and where
   void layoutStage();
   void setLanguage(const QString &code);
   void refresh();        // everything that depends on the project
@@ -226,9 +230,7 @@ private:
   QTimer clock, smooth, autosave, recoveryTimer;
   QElapsedTimer sinceStep;
   int frame = 0;
-  void refreshStats(); // the line above the stage
-  void statsMenu();
-  bool statsOn() const;
+  int refreshStats(); // the line above the stage
   QElapsedTimer sinceCount;
   int pictures = 0, picturesPerSecond = 0;
   QSettings settings{"OctoWarp", "OctoWarp"};
@@ -248,14 +250,23 @@ private:
   QWidget *artSlot = nullptr, *artPanel = nullptr, *artAway = nullptr;
   SoundEditor *sound = nullptr;
   TileList *costumes = nullptr, *sounds = nullptr, *sprites = nullptr, *stageTile = nullptr, *pack = nullptr;
+  std::array<QLabel *, 3> stats{}; // pictures per second, clones, mouse
+  QWidget *statsBox = nullptr;
   QWidget *packBody = nullptr;
-  QPushButton *flag = nullptr, *pause = nullptr, *stopButton = nullptr, *fullButton = nullptr, *muteButton = nullptr, *statsButton = nullptr;
+  QPointer<QWidget> arranger; // while arranging the window
+  QPushButton *flag = nullptr, *pause = nullptr, *stopButton = nullptr, *fullButton = nullptr, *muteButton = nullptr;
   QSpacerItem *gapBelowStage = nullptr;
   QSlider *volumeSlider = nullptr;
-  QLabel *turboLabel = nullptr, *statsLabel = nullptr, *blockLabel = nullptr, *backdropCount = nullptr;
+  QLabel *turboLabel = nullptr, *blockLabel = nullptr, *backdropCount = nullptr;
   QLineEdit *nameEdit = nullptr, *xEdit = nullptr, *yEdit = nullptr, *sizeEdit = nullptr, *dirEdit = nullptr;
   QPushButton *showButton = nullptr, *hideButton = nullptr;
   QVector<QWidget *> infoLabels;
   QAction *undoAction = nullptr, *redoAction = nullptr, *turboAction = nullptr, *fpsAction = nullptr;
   QListWidget *results = nullptr;
+  QWidget *scriptSide = nullptr;
+  QPushButton *scriptButton = nullptr;
+  QLineEdit *scriptFilter = nullptr;
+  QTreeWidget *scriptTree = nullptr;
+  QSet<int> closedGroups; // of the script list
+  bool listOpen = false; // the list of scripts
 };

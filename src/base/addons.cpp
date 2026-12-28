@@ -1,6 +1,7 @@
 #include "base/addons.h"
 #include "base/lang.h"
 #include <QFile>
+#include <QHash>
 #include <QJsonDocument>
 #include <QSettings>
 #include <functional>
@@ -10,13 +11,17 @@ const QVector<AddonInfo> &addonList() {
       {"find-bar", "Find bar", "Finds blocks, costumes and sounds by name.", {}},
       {"middle-click-popup", "Insert blocks by name", "Middle-click the script area or press Ctrl+Space, then type part of a block.", {{"popup_scale", "Block size", "", 20, 100}}},
       {"jump-to-def", "Jump to block definition", "Middle-click a custom block to go to its definition.", {}},
-      {"editor-devtools", "Developer tools", "Extra script area commands.", {{"enableCleanUpPlus", "Clean up into columns"}, {"enablePasteBlocksAtMouse", "Paste blocks at the mouse"}}},
+      {"script-list", "Script list", "Lists the scripts of the sprite beside the script area and jumps to them.", {{"side", "Position", "right=Right|left=Left"}}},
+      {"script-areas", "Script areas", "Shows a tinted area behind every script.", {{"notes", "Show comments above their script"}}},
+      {"block-folding", "Folding blocks", "Arrows hide the blocks below a hat or inside of another block.", {}},
+      {"editor-devtools", "Developer tools", "Extra script area commands.", {{"enablePasteBlocksAtMouse", "Paste blocks at the mouse"}}},
       {"reorder-custom-inputs", "Reorder custom block inputs", "Adds arrows to the Make a Block window.", {{"InsertInputsAfter", "Add new inputs after the selected one"}}},
       {"editor-searchable-dropdowns", "Searchable menus", "Adds a search field to long block menus.", {}},
       {"data-category-tweaks-v2", "Variable category tweaks", "Changes how variables and lists are arranged.", {{"separateListCategory", "Separate list category"}, {"separateLocalVariables", "Separate variables of this sprite"}, {"moveReportersDown", "Put blocks above the variable list"}}},
       {"block-switching", "Block switching", "Right-click a block to change it into a similar one.", {{"noop", "Show the current block too"}}},
       {"block-cherry-picking", "Drag single blocks", "Hold Ctrl to drag one block out of a script.", {{"invertDrag", "Swap: Ctrl drags the whole stack"}}},
       {"block-duplicate", "Duplicate by dragging", "Hold Alt to drag a copy of a script.", {}},
+      {"tables", "Tables", "Adds blocks for values in rows and columns.", {}},
       {"swap-local-global", "Change variable scope", "Right-click a variable or list to move it between this sprite and all sprites.", {}},
       {"rename-broadcasts", "Rename messages", "Adds a rename command to message menus.", {}},
       {"editor-comment-previews", "Comment previews", "Shows comments when the mouse rests on them.", {{"hover-view", "On collapsed comments"}, {"hover-view-block", "On blocks with a comment"}, {"hover-view-procedure", "On custom blocks, from their definition"}}},
@@ -25,15 +30,23 @@ const QVector<AddonInfo> &addonList() {
       {"hide-new-variables", "Hide new variables", "New variables and lists do not appear on the stage.", {}},
       {"folders", "Folders", "Groups sprites, costumes and sounds. A name such as animals//cat puts cat in animals.", {}},
       {"move-to-top-bottom", "Move to top or bottom", "Adds two commands to the costume and sound menus.", {}},
+      {"backpack", "Backpack", "Keeps scripts, costumes, sounds and sprites for other projects, below the script area.", {}},
+      {"sound-buttons", "Choose sound editor buttons", "Only the chosen buttons are shown. Turn this off to show all of them.", {{"undo", "Undo and redo"}, {"clipboard", "Copy and paste"}, {"new", "As new"}, {"delete", "Delete"}, {"trim", "Trim"}, {"volume", "Louder and softer"}, {"speed", "Faster and slower"}, {"mute", "Mute"}, {"fade", "Fade in and out"}, {"reverse", "Reverse"}, {"effects", "Robot and echo"}}},
       {"expanded-backpack", "Expanded backpack", "Shows more of the backpack at once.", {{"rows", "Rows", "", 1, 4}, {"upscale", "Larger previews"}}},
       {"drag-drop", "Drop files", "Drop files on the window to add them.", {}},
+      {"editor-compact", "Compact window", "Smaller bars, and buttons without names.", {}},
+      {"editor-stage-left", "Stage on the left", "Puts the stage on the left side of the window.", {}},
+      {"window-buttons", "Choose window buttons", "Only the chosen buttons are shown. Turn this off to show all of them.", {{"advanced", "Advanced"}, {"help", "Help"}, {"full", "Full screen"}}},
       {"pause", "Pause button", "Adds a pause button next to the green flag.", {}},
       {"mute-project", "Mute button", "Ctrl-click the green flag to mute the project.", {}},
       {"vol-slider", "Volume slider", "Adds a volume slider next to the green flag.", {{"defVol", "Starting volume", "", 0, 100}, {"always", "Always show"}}},
-      {"clones", "Clone counter", "Shows the number of clones above the stage.", {{"showicononly", "Show only an icon and the number"}}},
-      {"fps", "Frame counter", "Shows how many pictures the project draws in a second.", {}},
-      {"mouse-pos", "Mouse position", "Shows where the mouse is on the stage.", {}},
+      {"clones", "Clone counter", "Shows the number of clones next to the stop button.", {{"showicononly", "Show only an icon and the number"}}},
+      {"fps", "Frame counter", "Shows next to the stop button how many pictures the project draws in a second.", {}},
+      {"mouse-pos", "Mouse position", "Shows next to the stop button where the mouse is.", {}},
       {"disable-stage-drag-select", "Keep sprites in place", "Sprites cannot be dragged on the stage in the editor.", {{"drag_while_stopped", "Allow it while the project is stopped"}}},
+      {"paint-layout", "Costume editor layout", "Puts the parts of the costume editor where you like them.", {{"tools", "Drawing tools", "left=Left|right=Right|top=Top"}, {"panel", "Layers", "right=Right|left=Left"}, {"list", "Costume list", "left=Left|right=Right"}}},
+      {"paint-tools", "Choose drawing tools", "Only the chosen tools are shown. Turn this off to show all of them.", {{"reshape", "Reshape"}, {"brush", "Brush"}, {"eraser", "Eraser"}, {"pen", "Outline Pen"}, {"fill", "Fill"}, {"text", "Text"}, {"line", "Line"}, {"circle", "Circle"}, {"rect", "Rectangle"}, {"polygon", "Polygon and star"}}},
+      {"paint-buttons", "Choose costume editor buttons", "Only the chosen buttons are shown. Turn this off to show all of them.", {{"undo", "Undo and redo"}, {"group", "Group and ungroup"}, {"order", "Forward, backward, front and back"}, {"window", "Big window"}, {"clipboard", "Copy, cut and paste"}, {"delete", "Delete"}, {"flip", "Flip"}, {"convert", "Convert to bitmap or vector"}, {"page", "Canvas color"}, {"zoom", "Zoom"}, {"optimize", "Optimize"}, {"resize", "Resize"}, {"recolor", "Colors"}, {"font", "Fonts"}, {"widths", "Widths"}, {"outline", "Lines to shapes"}, {"textshape", "Text to shapes"}, {"blend", "Blending"}, {"layers", "Layers"}, {"combine", "Combine shapes and center"}, {"snap", "Snapping"}, {"onion", "Onion skinning"}}},
       {"color-picker", "Hex colors", "Adds a hex field to the color picker.", {}},
       {"pick-colors-from-stage", "Pick colors from the stage", "Adds an eyedropper to the costume editor.", {}},
       {"onion-skinning", "Onion skinning", "Shows neighboring costumes behind the drawing.", {{"default", "On from the start"}, {"previous", "Previous costumes", "", 0, 10}, {"next", "Next costumes", "", 0, 10}, {"opacity", "Opacity", "", 0, 100}, {"opacityStep", "Fade per costume", "", 0, 100}, {"layering", "Position", "front=In front|behind=Behind"}, {"mode", "Look", "merge=Original colors|tint=Tinted"}}},
@@ -41,12 +54,51 @@ const QVector<AddonInfo> &addonList() {
       {"paint-skew", "Skewing", "Hold Ctrl and drag an edge handle to skew the selection.", {}},
       {"bitmap-copy", "Copy images", "Copied bitmap selections can be pasted in other programs.", {}},
       {"disable-paste-offset", "Paste in place", "Pastes shapes exactly where they were copied.", {}},
-      {"vector-tools", "Vector tools", "Adds a menu of drawing tools to the costume editor: optimizing, resizing, recoloring, tapered lines and more.", {}},
       {"mp3-sounds", "Save edited sounds as MP3", "Edited sounds take less space. Turn this off to keep them as WAV.", {}},
   };
   return list;
 }
 static const Korean texts{
+    {"Script list", "스크립트 목록"},
+    {"Lists the scripts of the sprite beside the script area and jumps to them.", "스크립트 영역 옆에 스프라이트의 스크립트를 모아 보여주고, 누르면 그곳으로 이동합니다."},
+    {"Adds blocks for values in rows and columns.", "값을 행과 열로 저장하는 테이블 블록을 추가합니다."},
+    {"Script areas", "스크립트 구역 표시"},
+    {"Shows a tinted area behind every script.", "스크립트마다 뒤에 반투명 사각형을 보여줍니다."},
+    {"Show comments above their script", "연결된 메모를 스크립트 위에 표시"},
+    {"Folding blocks", "블록 접기"},
+    {"Arrows hide the blocks below a hat or inside of another block.", "화살표를 눌러 모자 블록 아래나 감싸는 블록 안의 블록을 접습니다."},
+    {"Costume editor layout", "모양 편집기 배치"},
+    {"Puts the parts of the costume editor where you like them.", "모양 편집기의 도구와 목록을 원하는 자리에 놓습니다."},
+    {"Drawing tools", "그리기 도구"},
+    {"Costume list", "모양 목록"},
+    {"Left", "왼쪽"},
+    {"Right", "오른쪽"},
+    {"Top", "위쪽"},
+    {"Choose drawing tools", "그리기 도구 고르기"},
+    {"Only the chosen tools are shown. Turn this off to show all of them.", "고른 도구만 보여줍니다. 끄면 모두 보여줍니다."},
+    {"Choose costume editor buttons", "모양 편집기 버튼 고르기"},
+    {"Only the chosen buttons are shown. Turn this off to show all of them.", "고른 버튼만 보여줍니다. 끄면 모두 보여줍니다."},
+    {"Keeps scripts, costumes, sounds and sprites for other projects, below the script area.", "다른 프로젝트에서도 쓸 스크립트, 모양, 소리, 스프라이트를 화면 아래에 모아 둡니다."},
+    {"Choose sound editor buttons", "소리 편집기 버튼 고르기"},
+    {"Copy and paste", "복사와 붙여넣기"},
+    {"Louder and softer", "크게와 작게"},
+    {"Combine shapes and center", "도형 합치기와 가운데로"},
+    {"Faster and slower", "빠르게와 느리게"},
+    {"Fade in and out", "점점 크게와 점점 작게"},
+    {"Robot and echo", "로봇과 울림"},
+    {"Compact window", "컴팩트 화면"},
+    {"Smaller bars, and buttons without names.", "위쪽 막대를 줄이고 버튼을 이름 없이 작게 보여줍니다."},
+    {"Stage on the left", "무대를 왼쪽에 놓기"},
+    {"Puts the stage on the left side of the window.", "무대와 스프라이트 목록을 창 왼쪽에 놓습니다."},
+    {"Choose window buttons", "창 버튼 고르기"},
+    {"Full screen", "전체 화면"},
+    {"Undo and redo", "되돌리기와 다시 실행"},
+    {"Group and ungroup", "그룹과 그룹 해제"},
+    {"Forward, backward, front and back", "앞뒤 순서 바꾸기"},
+    {"Copy, cut and paste", "복사, 잘라내기, 붙여넣기"},
+    {"Flip", "뒤집기"},
+    {"Convert to bitmap or vector", "비트맵/벡터로 바꾸기"},
+    {"Zoom", "확대와 축소"},
     {"Find bar", "찾기 막대"},
     {"Finds blocks, costumes and sounds by name.", "블록, 모양, 소리를 이름으로 찾습니다."},
     {"Insert blocks by name", "이름으로 블록 넣기"},
@@ -56,7 +108,6 @@ static const Korean texts{
     {"Middle-click a custom block to go to its definition.", "나만의 블록을 휠 클릭하면 정의로 이동합니다."},
     {"Developer tools", "개발자 도구"},
     {"Extra script area commands.", "스크립트 영역에 명령을 추가합니다."},
-    {"Clean up into columns", "열 맞춰 정리하기"},
     {"Paste blocks at the mouse", "마우스 위치에 블록 붙여넣기"},
     {"Reorder custom block inputs", "나만의 블록 입력값 순서 바꾸기"},
     {"Adds arrows to the Make a Block window.", "블록 만들기 창에 이동 화살표를 추가합니다."},
@@ -109,12 +160,12 @@ static const Korean texts{
     {"Starting volume", "시작 음량"},
     {"Always show", "항상 표시"},
     {"Clone counter", "복제본 수"},
-    {"Shows the number of clones above the stage.", "무대 위에 복제본 수를 표시합니다."},
+    {"Shows the number of clones next to the stop button.", "정지 버튼 옆에 복제본 수를 표시합니다."},
     {"Show only an icon and the number", "아이콘과 숫자만 표시"},
     {"Frame counter", "FPS (초당 화면 수)"},
-    {"Shows how many pictures the project draws in a second.", "프로젝트가 1초에 화면을 몇 번 그리는지 표시합니다."},
+    {"Shows next to the stop button how many pictures the project draws in a second.", "1초에 화면을 몇 번 그리는지 정지 버튼 옆에 표시합니다."},
     {"Mouse position", "마우스 위치"},
-    {"Shows where the mouse is on the stage.", "무대에서 마우스가 있는 좌표를 표시합니다."},
+    {"Shows next to the stop button where the mouse is.", "무대에서 마우스가 있는 좌표를 정지 버튼 옆에 표시합니다."},
     {"Keep sprites in place", "무대에서 끌기 막기"},
     {"Sprites cannot be dragged on the stage in the editor.", "편집 중 무대에서 스프라이트를 끌 수 없게 합니다."},
     {"Allow it while the project is stopped", "프로젝트가 멈춰 있으면 허용"},
@@ -150,7 +201,6 @@ static const Korean texts{
     {"Behind", "뒤"},
     {"Original colors", "원래 색"},
     {"Tinted", "색 입히기"},
-    {"Adds a menu of drawing tools to the costume editor: optimizing, resizing, recoloring, tapered lines and more.", "모양 편집기에 최적화, 크기 조절, 색 조절, 선 굵기 등의 도구 메뉴를 추가합니다."},
     {"Save edited sounds as MP3", "편집한 소리를 MP3로 저장"},
     {"Edited sounds take less space. Turn this off to keep them as WAV.", "편집한 소리의 용량을 줄입니다. 끄면 WAV로 저장합니다."},
 };
@@ -160,9 +210,16 @@ static QJsonObject defaults() {
   auto all = f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
   // Tools of OctoWarp itself, which settings files from elsewhere do not list.
   auto addons = all["addons"].toObject();
-  for (auto id : {"vector-tools", "mp3-sounds"})
-    if (!addons.contains(id))
-      addons[id] = QJsonObject{{"enabled", true}};
+  for (auto id : {"mp3-sounds", "script-list", "script-areas", "block-folding", "paint-layout", "paint-tools", "paint-buttons", "sound-buttons", "window-buttons", "backpack", "tables"})
+    if (!addons.contains(id)) {
+      // Everything is shown, and in the place that is named first.
+      QJsonObject values;
+      for (auto &a : addonList())
+        if (QLatin1String(a.id) == QLatin1String(id))
+          for (auto &s : a.settings)
+            values[s.key] = *s.choices ? QJsonValue(QString(s.choices).section('=', 0, 0)) : QJsonValue(true);
+      addons[id] = QJsonObject{{"enabled", QLatin1String(id) != QLatin1String("backpack")}, {"settings", values}};
+    }
   all["addons"] = addons;
   return all;
 }
@@ -213,7 +270,159 @@ bool importAddons(const QJsonObject &file) {
   store();
   return true;
 }
+static int chosenMode() { return addonValue("window-mode", "mode").toInt(-1); }
 void resetAddons() {
+  int mode = chosenMode();
   state() = defaults();
   store();
+  if (mode >= 0)
+    setWindowMode(mode);
+}
+
+// ---------------------------------------------------------------- pieces of the window
+
+static const char *stageLeft = "editor-stage-left";
+static const AddonSetting *settingOf(const QString &piece) {
+  for (auto &a : addonList())
+    if (piece.section('/', 0, 0) == a.id)
+      for (auto &s : a.settings)
+        if (piece.section('/', 1) == s.key)
+          return &s;
+  return nullptr;
+}
+static QJsonObject addonDefault(const QString &id) { return defaults()["addons"].toObject()[id].toObject(); }
+bool &arranging() {
+  static bool on = false;
+  return on;
+}
+bool pieceOn(const QString &piece) {
+  auto id = piece.section('/', 0, 0), key = piece.section('/', 1);
+  return key.isEmpty() ? addonOn(id) : !addonOn(id) || addonValue(id, key).toBool(true);
+}
+// An addon that was off showed everything, and that is where choosing starts.
+static void begin(const QString &id) {
+  if (!addonOn(id))
+    change(id, [&](QJsonObject &a) { a = addonDefault(id); a["enabled"] = true; });
+}
+void setPiece(const QString &piece, bool on) {
+  auto id = piece.section('/', 0, 0), key = piece.section('/', 1);
+  if (key.isEmpty()) {
+    setAddonOn(id, on);
+    return;
+  }
+  begin(id);
+  setAddonValue(id, key, on);
+}
+QString pieceName(const QString &piece) {
+  if (piece == stageLeft)
+    return T("Stage");
+  if (auto s = settingOf(piece); s && !piece.startsWith("script-list"))
+    return T(s->label);
+  for (auto &a : addonList())
+    if (piece.section('/', 0, 0) == a.id)
+      return T(a.name);
+  return piece;
+}
+QStringList piecePlaces(const QString &piece) {
+  if (piece == stageLeft)
+    return {"right", "left"};
+  QStringList out;
+  if (auto s = settingOf(piece))
+    for (auto &c : QString(s->choices).split('|', Qt::SkipEmptyParts))
+      out << c.section('=', 0, 0);
+  return out;
+}
+QString piecePlace(const QString &piece) {
+  if (piece == stageLeft)
+    return addonOn(piece) ? "left" : "right";
+  auto id = piece.section('/', 0, 0);
+  auto now = addonOn(id) ? addonValue(id, piece.section('/', 1)).toString() : QString();
+  return now.isEmpty() ? piecePlaces(piece).value(0) : now;
+}
+void setPiecePlace(const QString &piece, const QString &place) {
+  if (piece == stageLeft) {
+    setAddonOn(piece, place == "left");
+    return;
+  }
+  begin(piece.section('/', 0, 0));
+  setAddonValue(piece.section('/', 0, 0), piece.section('/', 1), place);
+}
+void resetPieces() {
+  for (auto id : {"paint-layout", "paint-tools", "paint-buttons", "sound-buttons", "window-buttons", "script-list", "backpack", stageLeft, "find-bar",
+                  "variable-manager", "block-count", "pause", "mute-project", "vol-slider", "editor-compact", "fps", "clones", "mouse-pos", "piece-order"})
+    change(id, [&](QJsonObject &a) { a = addonDefault(id); });
+  if (int mode = chosenMode(); mode >= 0)
+    setWindowMode(mode);
+}
+// The first mode that has something; the later ones do too. The simple mode is
+// Scratch, the standard one is TurboWarp with its addons, and the last one adds
+// what only OctoWarp has. The backpack is not among them, it is only there for
+// those who ask for it.
+static const QVector<QPair<QString, int>> &modeParts() {
+  static const QVector<QPair<QString, int>> list = {
+      {"window-buttons/full", 0}, {"paint-tools/brush", 0}, {"paint-tools/eraser", 0}, {"paint-tools/fill", 0}, {"paint-tools/line", 0},
+      {"paint-tools/circle", 0}, {"paint-tools/rect", 0}, {"paint-buttons/undo", 0}, {"sound-buttons/undo", 0}, {"sound-buttons/delete", 0},
+      {"sound-buttons/volume", 0},
+      // Scratch
+      {"window-buttons/help", 1}, {"paint-tools/text", 1}, {"paint-tools/reshape", 1}, {"paint-buttons/group", 1}, {"paint-buttons/order", 1},
+      {"paint-buttons/clipboard", 1}, {"paint-buttons/delete", 1}, {"paint-buttons/flip", 1}, {"paint-buttons/convert", 1}, {"paint-buttons/zoom", 1},
+      {"sound-buttons/clipboard", 1}, {"sound-buttons/new", 1}, {"sound-buttons/speed", 1}, {"sound-buttons/mute", 1}, {"sound-buttons/fade", 1},
+      {"sound-buttons/reverse", 1}, {"sound-buttons/effects", 1},
+      // TurboWarp
+      {"window-buttons/advanced", 2}, {"find-bar", 2}, {"variable-manager", 2}, {"block-count", 2}, {"pause", 2}, {"mute-project", 2}, {"vol-slider", 2},
+      {"fps", 2}, {"clones", 2}, {"mouse-pos", 2}, {"middle-click-popup", 2}, {"jump-to-def", 2}, {"editor-devtools", 2}, {"reorder-custom-inputs", 2},
+      {"editor-searchable-dropdowns", 2}, {"data-category-tweaks-v2", 2}, {"block-switching", 2}, {"block-cherry-picking", 2}, {"block-duplicate", 2},
+      {"swap-local-global", 2}, {"rename-broadcasts", 2}, {"editor-comment-previews", 2}, {"hide-new-variables", 2}, {"folders", 2},
+      {"move-to-top-bottom", 2}, {"drag-drop", 2}, {"disable-stage-drag-select", 2}, {"color-picker", 2}, {"pick-colors-from-stage", 2},
+      {"onion-skinning", 2}, {"paint-snap", 2}, {"paint-skew", 2}, {"bitmap-copy", 2}, {"disable-paste-offset", 2}, {"paint-buttons/snap", 2},
+      {"paint-buttons/onion", 2},
+      // OctoWarp
+      {"tables", 3}, {"script-list", 3}, {"script-areas", 3}, {"block-folding", 3}, {"paint-tools/pen", 3}, {"paint-tools/polygon", 3},
+      {"paint-buttons/window", 3}, {"paint-buttons/page", 3}, {"paint-buttons/optimize", 3}, {"paint-buttons/resize", 3}, {"paint-buttons/recolor", 3},
+      {"paint-buttons/font", 3}, {"paint-buttons/widths", 3}, {"paint-buttons/outline", 3}, {"paint-buttons/textshape", 3}, {"paint-buttons/blend", 3},
+      {"paint-buttons/layers", 3}, {"paint-buttons/combine", 3}, {"sound-buttons/trim", 3}};
+  return list;
+}
+int windowMode() {
+  for (int mode = 0; mode < 4; ++mode) {
+    bool same = addonOn("editor-compact") == !mode;
+    for (auto &[piece, from] : modeParts())
+      same = same && pieceOn(piece) == (from <= mode);
+    if (same)
+      return mode;
+  }
+  return -1;
+}
+void setWindowMode(int mode) {
+  for (auto &[piece, from] : modeParts())
+    if (pieceOn(piece) != (from <= mode))
+      setPiece(piece, from <= mode);
+  setAddonOn("editor-compact", !mode);
+  setAddonValue("window-mode", "mode", mode);
+}
+
+// ---------------------------------------------------------------- the order of pieces
+
+static QHash<QString, QStringList> &rows() {
+  static QHash<QString, QStringList> r;
+  return r;
+}
+QStringList orderRow(const QString &row, const QStringList &usual) {
+  QStringList out;
+  for (auto &key : addonValue("piece-order", row).toString().split(',', Qt::SkipEmptyParts))
+    if (usual.contains(key) && !out.contains(key))
+      out << key;
+  // What is new stands behind its usual neighbor.
+  for (int i = 0; i < usual.size(); ++i)
+    if (!out.contains(usual[i]))
+      out.insert(i ? out.indexOf(usual[i - 1]) + 1 : 0, usual[i]);
+  return rows()[row] = out;
+}
+void moveInRow(const QString &row, const QString &key, const QString &beside, bool after) {
+  auto now = rows().value(row);
+  if (key == beside || !now.contains(beside) || !now.removeOne(key))
+    return;
+  now.insert(now.indexOf(beside) + after, key);
+  rows()[row] = now;
+  setAddonValue("piece-order", row, now.join(','));
 }

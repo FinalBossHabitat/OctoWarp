@@ -6,7 +6,7 @@ static const Korean texts{
     {"The costumes are open in their own window.", "모양이 별도의 창에 열려 있습니다."},
     {"Show the window", "창 보기"},
     {"Put back here", "여기로 되돌리기"},
-    {"Show FPS, clones and mouse position", "FPS·복제본 수·마우스 위치 표시"},
+    {"Choose what is shown, and where", "보일 것과 놓을 자리를 화면에서 직접 고릅니다"},
 };
 // Wayland does not tell where windows are, so a point cannot be found in another one.
 static bool sharedPositions() { return !QGuiApplication::platformName().startsWith("wayland"); }
@@ -52,9 +52,12 @@ void Editor::buildUi() {
   divider->setCursor(Qt::SplitHCursor);
   divider->setToolTip(T("Drag to resize the stage. Double-click to show it at its real size."));
   divider->installEventFilter(this);
-  row->addWidget(left, 1);
+  bool stageFirst = addonOn("editor-stage-left");
+  row->addWidget(stageFirst ? right : left, !stageFirst);
   row->addWidget(divider);
-  row->addWidget(right);
+  row->addWidget(stageFirst ? left : right, stageFirst);
+  right->setObjectName("stageArea");
+  makeMovable(right, "editor-stage-left", body);
   setCentralWidget(body);
   placeCostumes();
   setTab(tab);
@@ -177,14 +180,19 @@ QWidget *Editor::buildMenuBar() {
   auto bar = new QWidget;
   bar->setObjectName("menubar");
   bar->setAttribute(Qt::WA_StyledBackground);
-  bar->setFixedHeight(48);
+  const bool compact = addonOn("editor-compact");
+  const int high = compact ? 38 : 48;
+  bar->setFixedHeight(high);
   auto l = new QHBoxLayout(bar);
   l->setContentsMargins(4, 0, 8, 0);
   l->setSpacing(0);
   auto button = [&](const QString &ic, const QString &text, QMenu *menu, std::function<void()> fn = {}) {
-    auto b = new QPushButton(icon(ic, Qt::white), text);
+    auto b = new QPushButton(icon(ic, Qt::white), compact ? QString() : text);
+    if (compact)
+      b->setToolTip(text);
+    b->setAccessibleName(text);
     b->setIconSize({20, 20});
-    b->setFixedHeight(48);
+    b->setFixedHeight(high);
     b->setFocusPolicy(Qt::NoFocus);
     if (menu) {
       menu->setParent(b, menu->windowFlags());
@@ -192,25 +200,30 @@ QWidget *Editor::buildMenuBar() {
     } else
       connect(b, &QPushButton::clicked, this, fn);
     l->addWidget(b);
+    return b;
   };
   button("gear", T("Settings"), settingsMenu());
   button("file", T("File"), fileMenu());
   button("pencil", T("Edit"), editMenu());
   button("puzzle", T("Addons"), nullptr, [this] { addonsDialog(); });
-  button("advanced", T("Advanced"), nullptr, [this] { advancedDialog(); });
+  button("colors", T("Arrange"), nullptr, [this] { arrange(); })->setToolTip(T("Choose what is shown, and where"));
+  makePiece(button("advanced", T("Advanced"), nullptr, [this] { advancedDialog(); }), "window-buttons/advanced");
   l->addSpacing(12);
   title = new QLineEdit(T("Project"));
-  title->setFixedSize(192, 36);
+  title->setFixedHeight(compact ? 30 : 36);
+  title->setMinimumWidth(80);
+  title->setMaximumWidth(192);
   title->setAccessibleName(T("Project title"));
   connect(title, &QLineEdit::textEdited, this, [this] { markModified(); });
-  l->addWidget(title);
+  l->addWidget(title, 1);
   blockLabel = new QLabel;
   blockLabel->setStyleSheet("color:rgba(255,255,255,0.75);padding-left:10px;");
-  blockLabel->setVisible(addonOn("block-count"));
+  makePiece(blockLabel, "block-count");
   l->addWidget(blockLabel);
   l->addStretch();
   button("upload", T("Save to your computer"), nullptr, [this] { save(false); });
-  button("help", "", nullptr, [this] { helpDialog(); });
+  makePiece(button("help", "", nullptr, [this] { helpDialog(); }), "window-buttons/help");
+  orderLayout(l, "menu-bar");
   return bar;
 }
 void Editor::buildTabs(QVBoxLayout *to) {
@@ -219,11 +232,15 @@ void Editor::buildTabs(QVBoxLayout *to) {
   row->setContentsMargins(0, 0, 0, 0);
   to->addLayout(row);
   const char *names[] = {"Code", "Costumes", "Sounds", "Variables"}, *icons[] = {"code", "brush", "sound", "list"};
+  const bool compact = addonOn("editor-compact");
   for (int i = 0; i < 4; ++i) {
-    auto b = tabs[i] = new QPushButton(icon(icons[i]), T(names[i]));
+    auto b = tabs[i] = new QPushButton(icon(icons[i]), compact ? QString() : T(names[i]));
+    b->setAccessibleName(T(names[i]));
+    if (compact)
+      b->setToolTip(T(names[i]));
     b->setCheckable(true);
     b->setAutoExclusive(true);
-    b->setFixedHeight(40);
+    b->setFixedHeight(compact ? 34 : 40);
     b->setIconSize({20, 20});
     b->setFocusPolicy(Qt::NoFocus);
     b->setStyleSheet(QString("QPushButton{border:1px solid %1;border-bottom:0;border-radius:0;border-top-left-radius:16px;"
@@ -234,7 +251,7 @@ void Editor::buildTabs(QVBoxLayout *to) {
     connect(b, &QPushButton::clicked, this, [this, i] { setTab(i); });
     row->addWidget(b);
   }
-  tabs[3]->setVisible(addonOn("variable-manager"));
+  makePiece(tabs[3], "variable-manager");
   if (tab == 3 && !addonOn("variable-manager"))
     tab = 0;
   row->addSpacing(14);
@@ -243,19 +260,43 @@ void Editor::buildTabs(QVBoxLayout *to) {
   findBox->setPlaceholderText(T("Find (Ctrl+F)"));
   findBox->setAccessibleName(T("Find"));
   findBox->setFixedWidth(197);
-  findBox->setVisible(addonOn("find-bar"));
+  makePiece(findBox, "find-bar");
   connect(findBox, &QLineEdit::textEdited, this, &Editor::find);
   connect(findBox, &QLineEdit::returnPressed, this, [this] {
     if (results && results->count())
       emit results->itemClicked(results->item(qMax(0, results->currentRow())));
   });
   row->addWidget(findBox);
+  row->addSpacing(6);
+  scriptButton = flatButton("list", T("Script list"), 30);
+  scriptButton->setCheckable(true);
+  connect(scriptButton, &QPushButton::clicked, this, [this](bool on) {
+    setTab(0);
+    showScriptList(on);
+  });
+  makePiece(scriptButton, "script-list");
+  row->addWidget(scriptButton);
   row->addStretch();
+  orderLayout(row, "tabs");
 }
 void Editor::buildWorkspace() {
+  ScriptView::folding = addonOn("block-folding");
   workspace = new Workspace;
-  pages->addWidget(workspace);
+  auto page = new QWidget;
+  auto row = new QHBoxLayout(page);
+  row->setContentsMargins(0, 0, 0, 0);
+  row->setSpacing(6);
+  row->addWidget(workspace, 1);
+  bool open = listOpen || (!headless && settings.value("scriptList", false).toBool());
+  bool listed = (open || arranging()) && addonOn("script-list");
+  scriptSide = buildScriptList();
+  scriptSide->setVisible(listed);
+  scriptButton->setChecked(listed);
+  row->insertWidget(piecePlace("script-list/side") == "left" ? 0 : 1, scriptSide);
+  makeMovable(scriptSide, "script-list/side", page);
+  pages->addWidget(page);
   workspace->setGrid(true);
+  workspace->setAreas(addonOn("script-areas"));
   workspace->options = [this](const QString &s, const Obj &b) { return menuOptions(s, b); };
   workspace->monitorShown = [this](const QString &op, const QString &id, const Obj &params) {
     auto t = vm.targetFor(current);
@@ -332,10 +373,13 @@ AddButton *Editor::addAssetPage(TileList *&list, const QString &ic, QWidget *edi
   side->setFixedWidth(152);
   side->setAttribute(Qt::WA_StyledBackground);
   side->setObjectName("side");
-  side->setStyleSheet("QWidget#side{background:" + theme().panelAlt.name() + ";border-right:1px solid " +
+  bool after = editor == paint && piecePlace("paint-layout/list") == "right";
+  if (editor == paint)
+    makeMovable(side, "paint-layout/list", p);
+  side->setStyleSheet("QWidget#side{background:" + theme().panelAlt.name() + (after ? ";border-left:1px solid " : ";border-right:1px solid ") +
                       theme().border.name(QColor::HexArgb) + ";}");
   auto v = new QVBoxLayout(side);
-  v->setContentsMargins(0, 4, 1, 0);
+  v->setContentsMargins(after, 4, !after, 0);
   v->setSpacing(0);
   auto scroll = new QScrollArea;
   scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -347,8 +391,8 @@ AddButton *Editor::addAssetPage(TileList *&list, const QString &ic, QWidget *edi
   v->addWidget(foot);
   auto add = new AddButton(ic, foot);
   add->move(49, 5);
-  h->addWidget(side);
   h->addWidget(editor, 1);
+  h->insertWidget(after ? 1 : 0, side);
   pages->addWidget(p);
   return add;
 }
@@ -409,6 +453,7 @@ void Editor::buildCostumePage() {
     return names;
   };
   connect(paint, &PaintEditor::fontsWanted, this, [this](bool upload) { upload ? uploadFonts() : manageFonts(); });
+  connect(paint, &PaintEditor::arrangeWanted, this, &Editor::arrange, Qt::QueuedConnection);
   connect(paint, &PaintEditor::toolWanted, this, &Editor::costumeTool);
   connect(paint, &PaintEditor::undoRequested, this, &Editor::undo);
   connect(paint, &PaintEditor::redoRequested, this, &Editor::redo);
@@ -562,6 +607,7 @@ void Editor::connectAssetList(TileList *list, bool art) {
   connect(list, &TileList::menuWanted, this, [this, art](int i, QPoint g) {
     QMenu m(front());
     auto dup = m.addAction(T("duplicate")), exp = m.addAction(T("export")), pk = m.addAction(T("add to backpack"));
+    pk->setVisible(addonOn("backpack"));
     auto swap = m.addAction(T("replace with a file"));
     QAction *top = nullptr, *bottom = nullptr;
     if (addonOn("move-to-top-bottom")) {
@@ -594,8 +640,10 @@ void Editor::buildBackpack(QVBoxLayout *to) {
   packHead->setFocusPolicy(Qt::NoFocus);
   packHead->setStyleSheet("QPushButton{border-radius:0;border:1px solid " + theme().border.name(QColor::HexArgb) + ";background:" +
                           theme().panel.name() + ";}");
-  to->addSpacing(8);
+  if (pieceShown("backpack"))
+    to->addSpacing(8);
   to->addWidget(packHead);
+  makePiece(packHead, "backpack");
   auto packScroll = new QScrollArea;
   packBody = packScroll;
   bool big = addonFlag("expanded-backpack", "upscale");
@@ -603,7 +651,7 @@ void Editor::buildBackpack(QVBoxLayout *to) {
   pack = new TileList(big ? QSize(112, 112) : QSize(80, 88));
   packScroll->setFixedHeight(16 + rows * (big ? 120 : 96));
   fillArea(packScroll, pack);
-  packScroll->setVisible(backpackOpen);
+  packScroll->setVisible(backpackOpen && addonOn("backpack") && !arranging());
   to->addWidget(packScroll);
   connect(packHead, &QPushButton::clicked, this, [this] {
     backpackOpen = !backpackOpen;
@@ -677,7 +725,7 @@ void Editor::buildControls() {
     vm.setPaused(!vm.isPaused());
     refreshButtons();
   });
-  pause->setVisible(addonOn("pause"));
+  makePiece(pause, "pause");
   top->addWidget(last->parentWidget(), 1);
   stopButton = add(first, "stop", T("Stop"), [this] {
     vm.setPaused(false);
@@ -699,27 +747,32 @@ void Editor::buildControls() {
     refreshButtons();
   });
   last->addWidget(volumeSlider);
-  muteButton->setVisible(addonOn("mute-project") || addonOn("vol-slider"));
+  makePiece(muteButton, "mute-project");
+  makePiece(volumeSlider, "vol-slider");
+  statsBox = new QWidget;
+  auto numbers = new QHBoxLayout(statsBox);
+  numbers->setContentsMargins(6, 0, 0, 0);
+  numbers->setSpacing(6);
+  int n = 0;
+  for (auto [id, name] : {std::pair{"fps", "Frame counter"}, {"clones", "Clone counter"}, {"mouse-pos", "Mouse position"}}) {
+    auto b = stats[size_t(n++)] = new QLabel;
+    b->setTextFormat(Qt::PlainText);
+    b->setStyleSheet("font-size:11px;");
+    b->setToolTip(T(name));
+    numbers->addWidget(b);
+    makePiece(b, id);
+  }
+  numbers->addStretch();
+  orderLayout(numbers, "numbers");
+  first->addWidget(statsBox);
   turboLabel = new QLabel(T("Turbo Mode"));
   turboLabel->setStyleSheet("color:#ffab19;font-weight:bold;padding-left:6px;");
   first->addWidget(turboLabel);
   first->addStretch();
   last->addStretch();
-  statsButton = add(last, "stats", T("Show FPS, clones and mouse position"), [this] { statsMenu(); });
   fullButton = add(last, "full", T("Enter full screen mode"), [this] { setFullscreen(!fullscreen); });
-}
-void Editor::statsMenu() {
-  QMenu m(this);
-  for (auto [id, name] : {std::pair{"fps", "Frame counter"}, {"clones", "Clone counter"}, {"mouse-pos", "Mouse position"}}) {
-    auto a = m.addAction(T(name));
-    a->setCheckable(true);
-    a->setChecked(addonOn(id));
-    connect(a, &QAction::toggled, this, [this, id = QString(id)](bool on) {
-      setAddonOn(id, on);
-      layoutStage();
-    });
-  }
-  m.exec(statsButton->mapToGlobal(QPoint(0, statsButton->height())));
+  makePiece(fullButton, "window-buttons/full");
+  orderLayout(last, "stage-buttons");
 }
 // The name, place, size and direction of the selected sprite.
 QWidget *Editor::buildInfo() {
@@ -859,6 +912,7 @@ QWidget *Editor::buildSpritePanel() {
   connect(sprites, &TileList::menuWanted, this, [this](int i, QPoint g) {
     QMenu m(this);
     auto dup = m.addAction(T("duplicate")), exp = m.addAction(T("export")), pk = m.addAction(T("add to backpack"));
+    pk->setVisible(addonOn("backpack"));
     folderMenu(m, sprites, project.targets[i + 1]["name"].toString(), [this, i](const QString &n) { renameSprite(i + 1, n); });
     m.addSeparator();
     auto del = m.addAction(T("delete"));
@@ -930,13 +984,6 @@ QWidget *Editor::buildRight() {
   l->setSpacing(0);
   buildControls();
   l->addWidget(controls);
-  statsLabel = new QLabel;
-  statsLabel->setFixedHeight(20);
-  statsLabel->setIndent(6);
-  statsLabel->setTextFormat(Qt::PlainText);
-  // Never wider than the stage.
-  statsLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-  l->addWidget(statsLabel);
   stage = new StageView(vm);
   stage->setEditing(!fullscreen);
   if (!headless)
@@ -979,15 +1026,25 @@ void Editor::layoutStage() {
   fullButton->setIcon(icon(fullscreen ? "unfull" : "full"));
   fullButton->setToolTip(fullscreen ? T("Exit full screen mode") : T("Enter full screen mode"));
   // The script area and the sprite list always keep some room.
-  int line = statsOn() ? statsLabel->height() : 0;
-  statsLabel->setVisible(line);
-  refreshStats();
-  int most = qMin(width() - 660, int((height() - 330 - line) / ratio));
-  int w = qBound(240, qRound(width() * stageShare), qMax(240, most));
+  int line = 0;
+  auto widthFor = [&] {
+    if (fullscreen)
+      return int(qMin(double(width()), (height() - controls->height() - line) / ratio));
+    int most = qMin(width() - 660, int((height() - 330 - line) / ratio));
+    return qBound(240, qRound(width() * stageShare), qMax(240, most));
+  };
+  int w = widthFor();
+  // The numbers stand beside the stop button, or below it where the stage is small.
+  if (int wide = refreshStats()) {
+    int room = (w - (pieceShown("pause") ? 36 : 2)) / 2 - 2 * 34 - (vm.opt.turbo ? turboLabel->sizeHint().width() + 2 : 0) - (fullscreen ? 6 : 0);
+    if (wide > room) {
+      line = 20;
+      w = widthFor();
+    }
+  }
   auto column = static_cast<QVBoxLayout *>(right->layout());
   if (fullscreen) {
     // The stage takes the whole window. Fixed sizes would keep the window from getting smaller.
-    w = int(qMin(double(width()), (height() - controls->height() - line) / ratio));
     right->setMinimumWidth(0);
     right->setMaximumWidth(QWIDGETSIZE_MAX);
     stage->setMinimumSize(0, 0);
@@ -1000,15 +1057,20 @@ void Editor::layoutStage() {
   }
   controls->setMaximumWidth(fullscreen ? QWIDGETSIZE_MAX : w);
   int side = fullscreen ? qMax(0, width() - w) / 2 : 0; // beside the stage
-  statsLabel->setContentsMargins(side, 0, side, 0);
+  auto beside = static_cast<QBoxLayout *>(stopButton->parentWidget()->layout());
+  if ((statsBox->parentWidget() == right) != bool(line))
+    line ? column->insertWidget(1, statsBox) : beside->insertWidget(beside->indexOf(stopButton) + 1, statsBox);
+  statsBox->setFixedHeight(line ? line : 32);
+  statsBox->layout()->setContentsMargins((line ? side : 0) + 6, 0, 0, 0);
+  statsBox->setVisible(pieceShown("fps") || pieceShown("clones") || pieceShown("mouse-pos"));
   column->setAlignment(stage, fullscreen ? Qt::Alignment() : Qt::AlignCenter);
   column->setStretchFactor(stage, fullscreen ? 1 : 0);
   gapBelowStage->changeSize(0, fullscreen ? 0 : 8);
   controls->layout()->setContentsMargins(fullscreen ? side + 6 : 0, 0, fullscreen ? side + 6 : 0, 0);
-  right->layout()->setContentsMargins(fullscreen ? QMargins() : QMargins(0, 0, 9, 8));
+  right->layout()->setContentsMargins(fullscreen ? QMargins() : addonOn("editor-stage-left") ? QMargins(9, 0, 0, 8) : QMargins(0, 0, 9, 8));
   for (auto h : infoLabels)
     h->setVisible(w >= 420);
-  volumeSlider->setVisible(addonOn("vol-slider") && w >= 345);
+  volumeSlider->setVisible(pieceShown("vol-slider") && w >= 345);
   volumeSlider->setFixedWidth(fullscreen ? 140 : 80);
   right->layout()->activate();
 }

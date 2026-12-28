@@ -19,6 +19,9 @@ Editor::Editor(bool quiet) : headless(quiet) {
   localizeBlocks();
   setBlockTheme(settings.value("blocks", "three").toString());
   setTheme(settings.value("dark", true).toBool(), QColor(settings.value("accent", "#ff4c4c").toString()));
+  // Newcomers start with little. Everybody else keeps what they are used to.
+  if (!headless && !settings.contains("window") && !settings.contains("addons"))
+    setWindowMode(1);
   volume = settings.value("volume", addonOn("vol-slider") ? addonValue("vol-slider", "defVol").toInt(100) : 100).toInt();
   stageShare = settings.value("stageShare", .4).toDouble();
   vm.opt.username = settings.value("username", "player").toString();
@@ -436,7 +439,9 @@ ClipP Editor::clipOf(const Obj &s) {
 }
 void Editor::refreshAssets() {
   bool back = onStage();
-  tabs[1]->setText(back ? T("Backdrops") : T("Costumes"));
+  auto art = back ? T("Backdrops") : T("Costumes");
+  tabs[1]->setAccessibleName(art);
+  addonOn("editor-compact") ? tabs[1]->setToolTip(art) : tabs[1]->setText(art);
   addArt->setGlyph(back ? "backdrop" : "sprite");
   if (tab == 1 || artWindow) {
     auto list = target()["costumes"].toArray();
@@ -466,7 +471,7 @@ void Editor::refreshAssets() {
     if (artWindow) {
       if (i >= 0)
         costumeIndex[current] = i;
-      artWindow->setWindowTitle((back ? T("Stage") : target()["name"].toString()) + " - " + tabs[1]->text());
+      artWindow->setWindowTitle((back ? T("Stage") : target()["name"].toString()) + " - " + tabs[1]->accessibleName());
     }
     costumes->canRemove = list.size() > 1;
     costumes->setTiles(t, i);
@@ -562,7 +567,10 @@ void Editor::refreshButtons() {
   undoAction->setText(position ? T("Undo") + ": " + history[position - 1].label : T("Undo"));
   turboAction->setText(vm.opt.turbo ? T("Turn off Turbo Mode") : T("Turn on Turbo Mode"));
   fpsAction->setText(vm.opt.fps == 60 ? T("Turn off 60 FPS Mode") : T("Turn on 60 FPS Mode"));
-  turboLabel->setVisible(vm.opt.turbo);
+  if (turboLabel->isHidden() == vm.opt.turbo) {
+    turboLabel->setVisible(vm.opt.turbo);
+    QTimer::singleShot(0, this, &Editor::layoutStage); // it takes room from the numbers
+  }
   pause->setIcon(icon(vm.isPaused() ? "resume" : "pause"));
   pause->setToolTip(vm.isPaused() ? T("Resume") : T("Pause"));
   muteButton->setIcon(icon(volume ? "sound" : "mute"));
@@ -608,16 +616,24 @@ void Editor::tick() {
     refreshAssets();
   stage->canDrag = !addonOn("disable-stage-drag-select") || (addonValue("disable-stage-drag-select", "drag_while_stopped").toBool() && !now);
 }
-bool Editor::statsOn() const { return addonOn("fps") || addonOn("clones") || addonOn("mouse-pos"); }
-void Editor::refreshStats() {
-  QStringList parts;
-  if (addonOn("fps"))
-    parts << QString("FPS %1").arg(picturesPerSecond);
-  if (addonOn("clones"))
-    parts << (addonFlag("clones", "showicononly") ? "⧉ %1" : T("Clones: %1")).arg(vm.cloneCount());
-  if (addonOn("mouse-pos"))
-    parts << QString("x %1  y %2").arg(qRound(vm.mouseX)).arg(qRound(vm.mouseY));
-  statsLabel->setText(parts.join("     "));
+// Tells how much room the numbers need, whatever they are at the moment.
+int Editor::refreshStats() {
+  auto clones = addonValue("clones", "showicononly").toBool() ? QString("⧉ %1") : T("Clones: %1");
+  auto place = [](int x, int y) { return QString("x %1 y %2").arg(x).arg(y); };
+  const std::array<QString, 3> now = {QString("FPS %1").arg(picturesPerSecond), clones.arg(vm.cloneCount()), place(qRound(vm.mouseX), qRound(vm.mouseY))},
+                               most = {QString("FPS 000"), clones.arg(300), place(-vm.opt.width / 2, -vm.opt.height / 2)};
+  const char *ids[] = {"fps", "clones", "mouse-pos"};
+  int wide = 0;
+  for (size_t i = 0; i < 3; ++i) {
+    stats[i]->setText(now[i]);
+    stats[i]->ensurePolished();
+    int w = stats[i]->fontMetrics().horizontalAdvance(most[i]) + 2;
+    stats[i]->setMinimumWidth(w); // so that the others stay in place
+    stats[i]->setVisible(pieceShown(ids[i]));
+    if (pieceShown(ids[i]))
+      wide += w + 6;
+  }
+  return wide;
 }
 void Editor::selectTarget(int uid) {
   if (project.indexOf(uid) < 0 || uid == current)
@@ -661,11 +677,11 @@ bool Editor::eventFilter(QObject *o, QEvent *e) {
   }
   if (o == divider && !fullscreen) {
     if (e->type() == QEvent::MouseButtonPress) {
-      dragFrom = stage->width() + int(static_cast<QMouseEvent *>(e)->globalPosition().x());
+      dragFrom = stage->width() + (addonOn("editor-stage-left") ? -1 : 1) * int(static_cast<QMouseEvent *>(e)->globalPosition().x());
       return true;
     }
     if (e->type() == QEvent::MouseMove && static_cast<QMouseEvent *>(e)->buttons() & Qt::LeftButton) {
-      setStageWidth(dragFrom - int(static_cast<QMouseEvent *>(e)->globalPosition().x()));
+      setStageWidth(dragFrom - (addonOn("editor-stage-left") ? -1 : 1) * int(static_cast<QMouseEvent *>(e)->globalPosition().x()));
       setStageWidth(stage->width()); // do not run past the limits
       settings.setValue("stageShare", stageShare);
       QToolTip::showText(static_cast<QMouseEvent *>(e)->globalPosition().toPoint() + QPoint(12, 0), stageSizeText(), divider);

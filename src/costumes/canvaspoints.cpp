@@ -114,7 +114,7 @@ void PaintCanvas::setHover(QPointF pos) {
         static const Qt::CursorShape shapes[] = {Qt::SizeFDiagCursor, Qt::SizeVerCursor, Qt::SizeBDiagCursor, Qt::SizeHorCursor, Qt::SizeFDiagCursor,
                                                  Qt::SizeVerCursor, Qt::SizeBDiagCursor, Qt::SizeHorCursor, Qt::PointingHandCursor};
         for (int i = 0; i < 9; ++i)
-          if (QLineF(h[i], pos).length() < 9)
+          if (QLineF(h[i], pos).length() < (i == 8 ? 12 : 9))
             shape = shapes[i];
       }
       if (shape == Qt::ArrowCursor && now >= 0)

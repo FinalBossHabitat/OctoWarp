@@ -384,9 +384,7 @@ void VM::edgeHats() {
           startHats(h.op, {}, t.get(), false);
 }
 void VM::step() {
-  if (paused)
-    return;
-  untilDraw = untilDraw > 0 ? untilDraw - 1 : perDraw - 1;
+  // While paused too, or interpolation would repeat the last movement forever.
   for (auto &t : order) {
     t->lastX = t->x;
     t->lastY = t->y;
@@ -394,6 +392,9 @@ void VM::step() {
     t->lastSize = t->size;
     t->lastSeen = t->visible;
   }
+  if (paused)
+    return;
+  untilDraw = untilDraw > 0 ? untilDraw - 1 : perDraw - 1;
   mic.poll();
   animateLooks();
   std::erase_if(threads, [](auto &t) { return t->done; });

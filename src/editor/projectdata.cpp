@@ -482,28 +482,7 @@ void Editor::find(const QString &text) {
     auto b = it->toObject();
     if (b["shadow"].toBool())
       continue;
-    auto op = b["opcode"].toString();
-    QStringList words;
-    if (op == "procedures_definition") {
-      auto p = all[b["inputs"].toObject()["custom_block"].toArray().at(1).toString()].toObject();
-      words << T("define") << p["mutation"].toObject()["proccode"].toString();
-    } else if (op == "procedures_call")
-      words << b["mutation"].toObject()["proccode"].toString();
-    else if (auto s = findSpec(op))
-      for (auto &p : s->parts) {
-        if (p.kind == Part::Label)
-          words << p.text;
-        else if (p.kind == Part::Field)
-          words << menuLabel(p.options, b["fields"].toObject()[p.name].toArray().at(0).toString());
-        else if (p.kind == Part::Input) {
-          auto a = b["inputs"].toObject()[p.name].toArray();
-          if (a.at(1).isArray())
-            words << a.at(1).toArray().at(1).toVariant().toString();
-          else if (auto k = all[a.at(1).toString()].toObject(); k["shadow"].toBool() && !k["fields"].toObject().isEmpty())
-            words << k["fields"].toObject().begin()->toArray().at(0).toString();
-        }
-      }
-    auto line = words.join(' ').simplified();
+    auto line = blockText(all, b);
     if (!line.contains(wanted, Qt::CaseInsensitive))
       continue;
     auto item = new QListWidgetItem(line, results);

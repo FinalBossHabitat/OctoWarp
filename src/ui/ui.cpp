@@ -1,5 +1,6 @@
 #include "ui/ui.h"
 #include "base/addons.h"
+#include "base/addons.h"
 #include <QSvgRenderer>
 
 static Theme current;
@@ -269,6 +270,7 @@ void drawIcon(QPainter &p, const QString &name, const QRectF &r, QColor color) {
       {"canvas", "<path S stroke-width='2' d='M3 4h18v16H3z'/><path F d='M12 4h9v16h-9z'/>"},
       {"play", "<path F d='M6 3l15 9-15 9z'/>"},
       {"stopsquare", "<path F d='M5 5h14v14H5z'/>"},
+      {"more", "<circle F cx='4.5' cy='12' r='2.6'/><circle F cx='12' cy='12' r='2.6'/><circle F cx='19.5' cy='12' r='2.6'/>"},
       {"faster", "<path F d='M2 5l9 7-9 7zM12 5l10 7-10 7z'/>"},
       {"slower", "<path F d='M22 5l-9 7 9 7zM12 5L2 12l10 7z'/>"},
       {"louder", "<path F d='M2 9h4l6-5v16l-6-5H2z'/><path S d='M15.500 12h7M19 8.500v7'/>"},
@@ -291,7 +293,6 @@ void drawIcon(QPainter &p, const QString &name, const QRectF &r, QColor color) {
       {"lock", "<path F fill-rule='evenodd' d='M6 10V7a6 6 0 0112 0v3h2v12H4V10zm3 0h6V7a3 3 0 00-6 0z'/>"},
       {"bitmap", "<path F fill-rule='evenodd' d='M2 4h20v16H2zm3 13h14l-4.500-6-3.500 4-2-2zM7.500 7a1.700 1.700 0 100 3.400 1.700 1.700 0 000-3.400z'/>"},
       {"vector", "<path S d='M4 19C5 9 11 5 20 5'/><path F d='M2 17h4v4H2zM18 3h4v4h-4zM2 4h4v4H2z'/>"},
-      {"stats", "<path F d='M3 12h4v9H3zM10 3h4v18h-4zM17 8h4v13h-4z'/>"},
       {"list", "<path S stroke-width='2.400' d='M9 6h12M9 12h12M9 18h12'/><circle F cx='4' cy='6' r='1.800'/><circle F cx='4' cy='12' r='1.800'/><circle F cx='4' cy='18' r='1.800'/>"},
       {"snap", "<path F fill-rule='evenodd' d='M4 3h5v9a3 3 0 006 0V3h5v9a8 8 0 01-16 0z'/><path S d='M4 7h5M15 7h5' opacity='.5'/>"},
       {"onion", "<path S d='M9 3h12v12H9z' opacity='.5'/><path S d='M6 6h12v12H6z' opacity='.75'/><path F d='M3 9h12v12H3z'/>"},
@@ -371,6 +372,50 @@ QIcon icon(const QString &name, QColor color, int size) {
     out.addPixmap(pm, mode);
   }
   return out;
+}
+void makePiece(QWidget *w, const QString &piece) {
+  w->setProperty("piece", piece);
+  if (!pieceShown(piece))
+    w->hide();
+}
+void putInRow(QWidget *w, const QString &row, const QString &key) {
+  w->setProperty("row", row);
+  w->setProperty("rowKey", key);
+}
+void orderLayout(QLayout *l, const QString &row) {
+  auto box = qobject_cast<QBoxLayout *>(l);
+  struct Entry {
+    QLayoutItem *item;
+    int stretch;
+  };
+  QHash<QString, QVector<Entry>> all;
+  QStringList usual;
+  int others = 0;
+  while (l->count()) {
+    int stretch = box ? box->stretch(0) : 0;
+    auto item = l->takeAt(0);
+    auto w = item->widget();
+    auto key = w ? w->property("rowKey").toString() : QString();
+    if (w && key.isEmpty())
+      key = w->property("piece").toString();
+    if (key.isEmpty())
+      key = "#" + QString::number(others++);
+    if (w)
+      putInRow(w, row, key);
+    if (!usual.contains(key))
+      usual << key;
+    all[key] << Entry{item, stretch};
+  }
+  for (auto &key : orderRow(row, usual))
+    for (auto &e : all[key]) {
+      l->addItem(e.item);
+      if (box)
+        box->setStretch(box->count() - 1, e.stretch);
+    }
+}
+void makeMovable(QWidget *w, const QString &piece, QWidget *area) {
+  w->setProperty("movable", piece);
+  w->setProperty("area", QVariant::fromValue(area));
 }
 void compactTools(QWidget *of, bool on) {
   for (auto w : of->findChildren<QWidget *>())

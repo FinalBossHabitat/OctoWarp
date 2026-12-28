@@ -215,7 +215,7 @@ bool PaintCanvas::pressSelect(QPointF pos) {
   if (!box.isEmpty() && vector) {
     auto h = handles(box);
     for (int i = 0; i < 9; ++i)
-      if (QLineF(h[i], pos).length() < 9) {
+      if (QLineF(h[i], pos).length() < (i == 8 ? 12 : 9)) {
         mode = i == 8 ? Rotate : Scale;
         handle = i;
         startBox = box;

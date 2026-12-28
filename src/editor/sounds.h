@@ -1,6 +1,7 @@
 #pragma once
 #include "runtime/audio.h"
 #include "ui/ui.h"
+#include "base/addons.h"
 
 // Waveform editor with trimming and volume.
 class SoundEditor : public QWidget {
@@ -19,7 +20,7 @@ signals:
 
 protected:
   bool eventFilter(QObject *o, QEvent *e) override;
-  void resizeEvent(QResizeEvent *) override { compactTools(tools, width() < 560); }
+  void resizeEvent(QResizeEvent *) override { compactTools(tools, width() < 560 || addonOn("editor-compact")); }
 
 private:
   void apply(const QString &label, std::function<void(std::vector<float> &, int channels, int rate)> fn,

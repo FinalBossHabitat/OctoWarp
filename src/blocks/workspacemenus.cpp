@@ -85,8 +85,12 @@ void Workspace::blockMenu(const QString &id, QPoint global) {
   }
   if (int kind = dataKindOf(op); kind >= 0)
     rename = m.addAction(kind == ListData ? T("Rename list") : kind == TableData ? T("Rename table") : T("Rename variable"));
+  QAction *fold = nullptr;
+  if (auto s = scriptOf(id); s && (s->find(id)->folded || s->find(id)->foldable()))
+    fold = m.addAction(s->find(id)->folded ? T("Unfold") : T("Fold"));
   switchMenu(m, id);
   auto pack = m.addAction(T("Save to Backpack"));
+  pack->setVisible(addonOn("backpack"));
   m.addSeparator();
   QStringList ids;
   blocks::collect(blocks, id, ids, false);
@@ -106,7 +110,9 @@ void Workspace::blockMenu(const QString &id, QPoint global) {
     blocks::placeTop(blocks, root, s->pos + s->find(id)->pos + QPointF(40, 40));
     selected = root;
     commit(T("Duplicate"));
-  } else if (a == copy)
+  } else if (a == fold)
+    toggleFold(id);
+  else if (a == copy)
     copyBlock(id);
   else if (a == copyAll) {
     auto part = blocks::extract(blocks, id, true);
@@ -141,8 +147,18 @@ void Workspace::canvasMenu(QPoint global) {
   auto paste = m.addAction(T("Paste"));
   auto mime = QApplication::clipboard()->mimeData();
   paste->setEnabled(mime && mime->hasFormat("application/x-octowarp-blocks"));
-  auto tidy = m.addAction(T("Clean up Blocks"));
+  auto list = addonOn("script-list") ? m.addAction(T("Script list")) : nullptr;
   auto note = m.addAction(T("Add Comment"));
+  m.addSeparator();
+  auto fold = m.addAction(T("Fold all scripts"));
+  auto open = m.addAction(T("Unfold all"));
+  fold->setVisible(ScriptView::folding);
+  open->setVisible(ScriptView::folding);
+  fold->setEnabled(std::any_of(scripts.begin(), scripts.end(), [](auto &s) { return s->head->shape == Shape::Hat && s->head->foldable(); }));
+  open->setEnabled(std::any_of(blocks.begin(), blocks.end(), [](auto b) { return b.toObject().contains("folded"); }));
+  auto zones = m.addAction(T("Script areas"));
+  zones->setCheckable(true);
+  zones->setChecked(showAreas);
   m.addSeparator();
   int count = 0;
   for (auto v : blocks)
@@ -150,14 +166,22 @@ void Workspace::canvasMenu(QPoint global) {
   auto del = m.addAction(QString(T("Delete %1 Blocks")).arg(count));
   del->setEnabled(count);
   auto a = m.exec(global);
+  if (!a)
+    return;
   if (a == undo)
     emit undoRequested();
   else if (a == redo)
     emit redoRequested();
   else if (a == paste)
     pasteBlock(toWorld(press));
-  else if (a == tidy)
-    cleanUp();
+  else if (a == fold || a == open)
+    foldAll(a == fold);
+  else if (a == zones) {
+    setAreas(zones->isChecked());
+    setAddonOn("script-areas", showAreas);
+  }
+  else if (a == list)
+    emit listWanted();
   else if (a == note)
     addComment({}, toWorld(press));
   else if (a == del) {
@@ -192,35 +216,6 @@ void Workspace::deleteSelected() {
     it = gone.contains(it->toObject()["blockId"].toString()) ? comments.erase(it) : ++it;
   selected.clear();
   commit(T("Delete block"));
-}
-void Workspace::cleanUp() {
-  auto list = scripts;
-  bool columns = addonFlag("editor-devtools", "enableCleanUpPlus");
-  std::stable_sort(list.begin(), list.end(), [=](auto &a, auto &b) {
-    if (!columns)
-      return a->pos.y() < b->pos.y();
-    // Read in rough columns, then downwards.
-    int ca = int(std::floor(a->pos.x() / 500)), cb = int(std::floor(b->pos.x() / 500));
-    return ca != cb ? ca < cb : a->pos.y() < b->pos.y();
-  });
-  double x = 0, y = 0, widest = 0;
-  int column = INT_MIN;
-  for (auto &s : list) {
-    int c = columns ? int(std::floor(s->pos.x() / 500)) : 0;
-    if (c != column && column != INT_MIN) {
-      x += widest + 80;
-      y = widest = 0;
-    }
-    column = c;
-    auto b = blocks[s->root].toObject();
-    b["x"] = std::round(x);
-    b["y"] = std::round(y - s->bounds.top());
-    blocks[s->root] = b;
-    y += s->bounds.height() + 60;
-    widest = qMax(widest, s->bounds.width());
-  }
-  scroll = {-50, -45};
-  commit(T("Clean up"));
 }
 void Workspace::keyPressEvent(QKeyEvent *e) {
   if (e->matches(QKeySequence::Copy) && !selected.isEmpty())

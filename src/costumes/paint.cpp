@@ -4,6 +4,13 @@
 
 // ---------------------------------------------------------------- editor
 
+// What people chose to see.
+static bool button(const QString &key) { return pieceShown("paint-buttons/" + key); }
+static void mark(const QString &key, std::initializer_list<QWidget *> all) {
+  for (auto w : all)
+    makePiece(w, "paint-buttons/" + key);
+}
+
 QToolButton *PaintEditor::action(QBoxLayout *to, const QString &icon,
                                  const QString &label, std::function<void()> fn,
                                  bool vector) {
@@ -28,14 +35,18 @@ void PaintEditor::buildCommands(QVBoxLayout *l) {
     h->setProperty("wideOnly", true);
     return h;
   };
-  auto divider = [](QBoxLayout *to) {
+  auto divider = [](QBoxLayout *to, const QString &key) { // it moves with what is behind it
+    auto room = new QWidget;
+    auto l = new QHBoxLayout(room);
+    l->setContentsMargins(4, 0, 4, 0);
     auto f = new QFrame;
     f->setFixedSize(1, 42);
-    f->setProperty("wideOnly", true);
     f->setStyleSheet("background:rgba(128,128,128,0.35);");
-    to->addSpacing(4);
-    to->addWidget(f);
-    to->addSpacing(4);
+    l->addWidget(f);
+    room->setProperty("wideOnly", true);
+    room->setProperty("rowKey", "paint-buttons/" + key);
+    room->setProperty("line", true);
+    to->addWidget(room);
   };
   auto one = new QHBoxLayout;
   one->setSpacing(4);
@@ -48,18 +59,30 @@ void PaintEditor::buildCommands(QVBoxLayout *l) {
   connect(name, &QLineEdit::editingFinished, this, [this] { emit renamed(name->text()); });
   one->addWidget(name);
   one->addSpacing(8);
-  action(one, "undo", T("Undo"), [this] { canvas->finish(); emit undoRequested(); });
-  action(one, "redo", T("Redo"), [this] { emit redoRequested(); });
-  divider(one);
-  action(one, "group", T("Group"), [this] { canvas->group(); }, true);
-  action(one, "ungroup", T("Ungroup"), [this] { canvas->ungroup(); }, true);
-  divider(one);
-  action(one, "forward", T("Forward"), [this] { canvas->reorder(1); }, true);
-  action(one, "backward", T("Backward"), [this] { canvas->reorder(-1); }, true);
-  action(one, "front", T("Front"), [this] { canvas->reorder(2); }, true);
-  action(one, "back", T("Back"), [this] { canvas->reorder(-2); }, true);
+  if (button("undo")) {
+    auto b1 = action(one, "undo", T("Undo"), [this] { canvas->finish(); emit undoRequested(); });
+    auto b2 = action(one, "redo", T("Redo"), [this] { emit redoRequested(); });
+    mark("undo", {b1, b2});
+  }
+  if (button("group")) {
+    divider(one, "group");
+    auto b1 = action(one, "group", T("Group"), [this] { canvas->group(); }, true);
+    auto b2 = action(one, "ungroup", T("Ungroup"), [this] { canvas->ungroup(); }, true);
+    mark("group", {b1, b2});
+  }
+  if (button("order")) {
+    divider(one, "order");
+    auto b1 = action(one, "forward", T("Forward"), [this] { canvas->reorder(1); }, true);
+    auto b2 = action(one, "backward", T("Backward"), [this] { canvas->reorder(-1); }, true);
+    auto b3 = action(one, "front", T("Front"), [this] { canvas->reorder(2); }, true);
+    auto b4 = action(one, "back", T("Back"), [this] { canvas->reorder(-2); }, true);
+    mark("order", {b1, b2, b3, b4});
+  }
   one->addStretch();
+  action(one, "gear", T("Arrange"), [this] { emit arrangeWanted(); });
   windowButton = action(one, "popout", T("Big window"), [this] { emit windowWanted(); });
+  mark("window", {windowButton});
+  orderLayout(one, "paint-one");
   auto two = new QHBoxLayout;
   two->setSpacing(4);
   l->addLayout(two);
@@ -95,28 +118,46 @@ void PaintEditor::buildCommands(QVBoxLayout *l) {
     if (canvas->tool == "select" || canvas->tool == "reshape")
       canvas->applyStroke();
   });
-  divider(two);
-  action(two, "copy", T("Copy"), [this] { canvas->copy(); });
-  action(two, "cut", T("Cut"), [this] {
-    canvas->copy();
-    canvas->removeSelected();
-  });
-  action(two, "paste", T("Paste"), [this] { canvas->paste(); });
-  divider(two);
-  action(two, "trash", T("Delete"), [this] { canvas->removeSelected(); });
-  divider(two);
-  action(two, "fliph", T("Flip Horizontal"), [this] { canvas->flip(true); });
-  action(two, "flipv", T("Flip Vertical"), [this] { canvas->flip(false); });
+  if (button("clipboard")) {
+    divider(two, "clipboard");
+    auto b1 = action(two, "copy", T("Copy"), [this] { canvas->copy(); });
+    auto b2 = action(two, "cut", T("Cut"), [this] {
+      canvas->copy();
+      canvas->removeSelected();
+    });
+    auto b3 = action(two, "paste", T("Paste"), [this] { canvas->paste(); });
+    mark("clipboard", {b1, b2, b3});
+  }
+  if (button("delete")) {
+    divider(two, "delete");
+    auto b1 = action(two, "trash", T("Delete"), [this] { canvas->removeSelected(); });
+    mark("delete", {b1});
+  }
+  if (button("flip")) {
+    divider(two, "flip");
+    auto b1 = action(two, "fliph", T("Flip Horizontal"), [this] { canvas->flip(true); });
+    auto b2 = action(two, "flipv", T("Flip Vertical"), [this] { canvas->flip(false); });
+    mark("flip", {b1, b2});
+  }
   two->addStretch();
+  orderLayout(two, "paint-two");
 }
-void PaintEditor::buildTools(QHBoxLayout *to) {
-  auto grid = new QGridLayout;
-  grid->setSpacing(10);
+void PaintEditor::buildTools(QBoxLayout *to, bool across) {
+  auto box = new QWidget;
+  makeMovable(box, "paint-layout/tools", content);
+  auto grid = new QGridLayout(box);
+  grid->setContentsMargins(0, 0, 0, 0);
+  grid->setSpacing(across ? 4 : 10);
   int n = 0;
   auto exclusive = new QButtonGroup(this);
-  for (auto [key, label] : {std::pair{"select", T("Select")}, {"reshape", T("Reshape")}, {"brush", T("Brush")},
+  const QVector<QPair<QString, QString>> all = {{"select", T("Select")}, {"reshape", T("Reshape")}, {"brush", T("Brush")},
                             {"eraser", T("Eraser")}, {"pen", T("Outline Pen")}, {"fill", T("Fill")}, {"text", T("Text")}, {"line", T("Line")},
-                            {"circle", T("Circle")}, {"rect", T("Rectangle")}, {"polygon", T("Polygon and star")}}) {
+                            {"circle", T("Circle")}, {"rect", T("Rectangle")}, {"polygon", T("Polygon and star")}};
+  QStringList usual;
+  for (auto &t : all)
+    usual << "paint-tools/" + t.first;
+  for (auto &piece : orderRow("paint-tools", usual)) {
+    auto &[key, label] = all[usual.indexOf(piece)];
     auto b = new QToolButton;
     b->setCheckable(true);
     b->setFixedSize(40, 40);
@@ -124,15 +165,38 @@ void PaintEditor::buildTools(QHBoxLayout *to) {
     b->setToolTip(label);
     b->setAccessibleName(label);
     b->setFocusPolicy(Qt::NoFocus);
-    connect(b, &QToolButton::clicked, this, [this, k = QString(key)] { setTool(k); });
+    connect(b, &QToolButton::clicked, this, [this, k = key] { setTool(k); });
+    putInRow(b, "paint-tools", piece);
     exclusive->addButton(b);
     tools[key] = b;
-    icons[b] = key == QString("pen") ? "outlinepen" : key;
-    grid->addWidget(b, n / 2, n % 2);
+    icons[b] = key == "pen" ? "outlinepen" : key;
+    if (key != "select") {
+      makePiece(b, piece);
+      if (!pieceShown(piece)) {
+        b->setParent(this);
+        continue;
+      }
+    }
+    across ? grid->addWidget(b, 0, n) : grid->addWidget(b, n / 2, n % 2);
     ++n;
   }
-  grid->setRowStretch(9, 1);
-  to->addLayout(grid);
+  if (moreMenu) {
+    auto more = new QToolButton;
+    more->setObjectName("bare");
+    more->setFixedSize(40, 40);
+    more->setIconSize({24, 24});
+    more->setToolTip(T("More tools"));
+    more->setAccessibleName(T("More tools"));
+    more->setFocusPolicy(Qt::NoFocus);
+    more->setPopupMode(QToolButton::InstantPopup);
+    more->setMenu(moreMenu);
+    icons[more] = "more";
+    across ? grid->addWidget(more, 0, n) : grid->addWidget(more, n / 2, n % 2);
+    if (arranging())
+      openMore(more);
+  }
+  across ? grid->setColumnStretch(20, 1) : grid->setRowStretch(9, 1);
+  to->addWidget(box);
 }
 // Below the canvas: conversion, switches and zoom.
 void PaintEditor::buildFooter(QHBoxLayout *foot) {
@@ -143,6 +207,7 @@ void PaintEditor::buildFooter(QHBoxLayout *foot) {
     refresh();
   });
   foot->addWidget(convertButton);
+  mark("convert", {convertButton});
   auto button = [&](const QString &art, const QString &label) {
     auto b = new QToolButton;
     b->setFixedSize(32, 32);
@@ -167,56 +232,93 @@ void PaintEditor::buildFooter(QHBoxLayout *foot) {
     });
     return b;
   };
+  // Without its button a feature does what its addon says.
   snap = toggle("paint-snap", "enable-default", "snap", T("Snapping"));
   onion = toggle("onion-skinning", "default", "onion", T("Onion skinning"));
+  for (auto [key, b] : {std::pair{"snap", snap}, {"onion", onion}})
+    if (b)
+      mark(key, {b});
   if (onion) {
     onion->setToolTip(T("Onion skinning") + "\n" + T("Right-click for options"));
     onion->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(onion, &QWidget::customContextMenuRequested, this, [this](QPoint p) { onionMenu(onion->mapToGlobal(p)); });
   }
-  auto page = button("canvas", T("Canvas color"));
-  page->setObjectName("bare");
-  page->setPopupMode(QToolButton::InstantPopup);
-  page->setMenu(canvasMenu(page));
-  for (auto [key, label, f] : {std::tuple{"zoomout", "Zoom out", 1 / 1.5}, {"equal", "Reset zoom", 0.}, {"zoomin", "Zoom in", 1.5}}) {
-    connect(button(key, T(label)), &QToolButton::clicked, this, [this, f = f] { f > 0 ? canvas->zoomBy(f) : canvas->resetView(); });
+  if (::button("page")) {
+    auto page = button("canvas", T("Canvas color"));
+    mark("page", {page});
+    page->setObjectName("bare");
+    page->setPopupMode(QToolButton::InstantPopup);
+    page->setMenu(canvasMenu(page));
   }
+  if (::button("zoom"))
+  for (auto [key, label, f] : {std::tuple{"zoomout", "Zoom out", 1 / 1.5}, {"equal", "Reset zoom", 0.}, {"zoomin", "Zoom in", 1.5}}) {
+    auto b = button(key, T(label));
+    mark("zoom", {b});
+    connect(b, &QToolButton::clicked, this, [this, f = f] { f > 0 ? canvas->zoomBy(f) : canvas->resetView(); });
+  }
+  orderLayout(foot, "paint-foot");
 }
-// Vector tools and layers, right of the canvas.
+namespace {
+// Keeps a widget beside another one, inside of the canvas.
+class Beside : public QObject {
+public:
+  Beside(QWidget *what, QWidget *button, QWidget *canvas) : QObject(what), what(what), button(button), canvas(canvas) {
+    for (auto w : {button, button->parentWidget(), canvas})
+      if (w)
+        w->installEventFilter(this);
+  }
+  bool eventFilter(QObject *, QEvent *e) override {
+    if (e->type() == QEvent::Move || e->type() == QEvent::Resize || e->type() == QEvent::Show)
+      QTimer::singleShot(0, this, [this] {
+        auto room = canvas->geometry();
+        auto at = button->mapTo(what->parentWidget(), QPoint(button->width(), 0));
+        what->adjustSize();
+        what->move(qMax(room.left() + 6, qMin(at.x(), room.right() - what->width() - 6)),
+                   qMax(room.top() + 6, qMin(at.y(), room.bottom() - what->height() - 6)));
+        what->raise();
+      });
+    return false;
+  }
+
+private:
+  QWidget *what, *button, *canvas;
+};
+} // namespace
+// The menu with more tools as it looks when it is open, to arrange what is in it.
+void PaintEditor::openMore(QToolButton *more) {
+  moreBox = new QFrame(content);
+  moreBox->setObjectName("panel");
+  auto l = new QVBoxLayout(moreBox);
+  l->setContentsMargins(4, 4, 4, 4);
+  l->setSpacing(0);
+  auto add = [&](QBoxLayout *to, const QString &key, const QString &art, const QString &label) {
+    auto b = action(to, art, label, [] {});
+    b->setProperty("textOnly", true); // keeps its name
+    b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    b->setIconSize({18, 18});
+    b->setFixedHeight(27);
+    b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    mark(key, {b});
+  };
+  auto tools = new QVBoxLayout;
+  tools->setSpacing(0);
+  l->addLayout(tools);
+  for (auto &t : moreTools())
+    add(tools, t.key, t.art, t.tip);
+  orderLayout(tools, "paint-more");
+  add(l, "layers", "eye", T("Show layers"));
+  new Beside(moreBox, more, canvas);
+}
+// The layers beside the canvas.
 void PaintEditor::buildSide(QHBoxLayout *to) {
   side = new QWidget;
-  auto sideColumn = new QVBoxLayout(side);
-  sideColumn->setContentsMargins(0, 0, 0, 0);
-  sideColumn->setSpacing(6);
+  makeMovable(side, "paint-layout/panel", content);
+  auto column = new QVBoxLayout(side);
+  column->setContentsMargins(0, 0, 0, 0);
   to->addWidget(side);
-  if (addonOn("vector-tools")) {
-    sideTabs = new QWidget;
-    auto tabs = new QHBoxLayout(sideTabs);
-    tabs->setContentsMargins(0, 0, 0, 0);
-    tabs->setSpacing(4);
-    auto both = new QButtonGroup(this);
-    for (auto [to, label, isLayers] : {std::tuple{&toolsTab, "Tools", false}, {&layersTab, "Layers", true}}) {
-      auto b = *to = new QToolButton;
-      b->setText(T(label));
-      b->setProperty("textOnly", true);
-      b->setCheckable(true);
-      b->setFocusPolicy(Qt::NoFocus);
-      b->setMinimumHeight(28);
-      b->setStyleSheet("font-weight:bold;font-size:12px;");
-      b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-      both->addButton(b);
-      tabs->addWidget(b);
-      connect(b, &QToolButton::clicked, this, [this, on = isLayers] {
-        settings.setValue("layers", on);
-        showSide(on);
-      });
-    }
-    sideColumn->addWidget(sideTabs);
-    buildVectorTools(sideColumn);
-  }
   layers = new LayerTree(canvas, this);
-  sideColumn->addWidget(layers, 1);
-  showSide(!vectorTools || settings.value("layers", false).toBool());
+  column->addWidget(layers, 1);
+  showSide();
 }
 PaintEditor::PaintEditor(QWidget *parent) : QWidget(parent) {
   auto outer = new QVBoxLayout(this);
@@ -238,12 +340,22 @@ PaintEditor::PaintEditor(QWidget *parent) : QWidget(parent) {
   auto l = new QVBoxLayout(content);
   l->setContentsMargins(0, 0, 0, 0);
   l->setSpacing(8);
+  buildMore();
   buildCommands(l);
   buildOptions(l);
   auto main = new QHBoxLayout;
   main->setSpacing(12);
   l->addLayout(main, 1);
-  buildTools(main);
+  auto toolsAt = piecePlace("paint-layout/tools");
+  bool sideFirst = piecePlace("paint-layout/panel") == "left";
+  if (toolsAt == "top") {
+    l->removeItem(main);
+    buildTools(l, true);
+    l->addLayout(main, 1);
+  } else if (toolsAt != "right")
+    buildTools(main, false);
+  if (sideFirst)
+    buildSide(main);
   auto right = new QVBoxLayout;
   main->addLayout(right, 1);
   right->addWidget(canvas, 1);
@@ -251,14 +363,19 @@ PaintEditor::PaintEditor(QWidget *parent) : QWidget(parent) {
   right->addLayout(foot);
   foot->setSpacing(4);
   buildFooter(foot);
-  buildSide(main);
+  if (!sideFirst)
+    buildSide(main);
+  if (toolsAt == "right")
+    buildTools(main, false);
   setTool("select");
   clearCostume();
 }
+void PaintEditor::compact() {
+  compactTools(this, size().width() < 650 || addonOn("editor-compact"));
+}
 void PaintEditor::resizeEvent(QResizeEvent *e) {
-  compactTools(this, e->size().width() < 650);
+  compact();
   bool narrow = e->size().width() < 520;
-  convertButton->setProperty("narrow", narrow);
   width->setFixedWidth(narrow ? 44 : 64);
   refresh();
 }
@@ -432,7 +549,8 @@ void PaintEditor::buildOptions(QVBoxLayout *to) {
     return c;
   };
   // Combining shapes
-  auto l = box({}, [](const QString &t, bool v) { return v && t == "select"; });
+  auto l = box({}, [](const QString &t, bool v) { return v && t == "select" && button("combine"); });
+  mark("combine", {l->parentWidget()});
   for (auto [key, label] : {std::pair{"merge", "Merge"}, {"mask", "Mask"}, {"subtract", "Subtract"}, {"exclude", "Exclude"}})
     small(l, key, T(label), false, [this, k = QString(key)] { canvas->combine(k); });
   small(l, "center", T("Center"), false, [this] { canvas->center(); });
@@ -522,48 +640,67 @@ void PaintEditor::buildOptions(QVBoxLayout *to) {
   hint->setObjectName("hint");
   box({}, in("pen"))->addWidget(hint);
 }
-// The tools for vector costumes stand beside the canvas.
-void PaintEditor::buildVectorTools(QBoxLayout *to) {
-  vectorTools = new QWidget;
-  auto l = new QVBoxLayout(vectorTools);
-  l->setContentsMargins(0, 0, 0, 0);
-  l->setSpacing(2);
-  to->addWidget(vectorTools, 1);
-  auto add = [&](const QString &art, const QString &label, const QString &tip, const QString &what, bool vector) {
-    auto b = action(l, art, label, [this, what] { if (!what.isEmpty()) toolAction(what); }, vector);
-    b->setIconSize({18, 18});
-    b->setStatusTip(tip);
-    b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    return b;
-  };
-  add("optimize", T("Optimize"), T("Optimize costumes"), "optimize", false);
-  add("resize", T("Resize"), T("Resize costumes"), "resize", false);
-  add("colors", T("Colors"), T("Adjust colors"), "recolor", false);
-  add("text", T("Fonts"), T("Change font"), "font", false);
-  add("widths", T("Widths"), T("Line widths"), "widths", true);
-  add("outlineshape", T("Lines to shapes"), T("Turn lines into shapes"), "outline", true);
-  add("textshape", T("Text to shapes"), T("Turn text into shapes"), "textshape", true);
-  auto blend = add("blend", T("Blending"), T("Blend mode"), {}, true);
-  blend->setPopupMode(QToolButton::InstantPopup);
-  auto modes = new QMenu(blend);
-  blend->setMenu(modes);
-  for (auto [key, label] : {std::pair{"", "Normal"}, {"multiply", "Multiply"}, {"darken", "Darken"}, {"color-burn", "Color burn"}, {"screen", "Screen"}, {"lighten", "Lighten"}, {"color-dodge", "Color dodge"}, {"overlay", "Overlay"}, {"soft-light", "Soft light"}, {"hard-light", "Hard light"}, {"difference", "Difference"}, {"exclusion", "Exclusion"}})
-    modes->addAction(T(label), this, [this, k = QString(key)] { canvas->blend(k); });
-  auto page = add("canvas", T("Canvas color"), T("Canvas color"), {}, false);
-  page->setPopupMode(QToolButton::InstantPopup);
-  page->setMenu(canvasMenu(page));
-  l->addStretch();
+// What most people need only now and then.
+const QVector<PaintEditor::More> &PaintEditor::moreTools() {
+  static QVector<More> list;
+  list = {{"optimize", "optimize", T("Optimize"), T("Optimize costumes"), false},
+          {"resize", "resize", T("Resize"), T("Resize costumes"), false},
+          {"recolor", "colors", T("Colors"), T("Adjust colors"), false},
+          {"font", "text", T("Fonts"), T("Change font"), false},
+          {"widths", "widths", T("Widths"), T("Line widths"), true},
+          {"outline", "outlineshape", T("Lines to shapes"), T("Turn lines into shapes"), true},
+          {"textshape", "textshape", T("Text to shapes"), T("Turn text into shapes"), true},
+          {"blend", "blend", T("Blending"), T("Blend mode"), true}}; // in the language of now
+  QStringList usual;
+  for (auto &t : list)
+    usual << "paint-buttons/" + t.key;
+  auto order = orderRow("paint-more", usual);
+  std::ranges::sort(list, {}, [&](const More &t) { return order.indexOf("paint-buttons/" + t.key); });
+  return list;
 }
-void PaintEditor::showSide(bool on) {
-  bool v = canvas->vector;
-  layers->setVisible(on && v);
-  if (vectorTools) {
-    vectorTools->setVisible(!on || !v);
-    (on ? layersTab : toolsTab)->setChecked(true);
-    sideTabs->setVisible(v);
+void PaintEditor::buildMore() {
+  auto m = new QMenu(this);
+  QVector<QAction *> vectors;
+  for (auto &t : moreTools()) {
+    if (!button(t.key))
+      continue;
+    QAction *a;
+    if (t.key == "blend") {
+      auto modes = m->addMenu(icon(t.art), t.tip);
+      a = modes->menuAction();
+      for (auto [key, label] : {std::pair{"", "Normal"}, {"multiply", "Multiply"}, {"darken", "Darken"}, {"color-burn", "Color burn"}, {"screen", "Screen"}, {"lighten", "Lighten"}, {"color-dodge", "Color dodge"}, {"overlay", "Overlay"}, {"soft-light", "Soft light"}, {"hard-light", "Hard light"}, {"difference", "Difference"}, {"exclusion", "Exclusion"}})
+        modes->addAction(T(label), this, [this, k = QString(key)] { canvas->blend(k); });
+    } else
+      a = m->addAction(icon(t.art), t.tip, this, [this, what = t.key] { toolAction(what); });
+    if (t.vector)
+      vectors << a;
   }
-  side->setVisible(v || vectorTools);
-  if (on && v)
+  if (button("layers")) {
+    vectors << m->addSeparator();
+    auto a = m->addAction(T("Show layers"), this, [this](bool on) {
+      settings.setValue("layers", on);
+      refresh();
+    });
+    a->setCheckable(true);
+    connect(m, &QMenu::aboutToShow, a, [this, a] { a->setChecked(settings.value("layers", false).toBool()); });
+    vectors << a;
+  }
+  if (m->isEmpty()) {
+    delete m;
+    return;
+  }
+  // Pictures made of pixels have no shapes.
+  connect(m, &QMenu::aboutToShow, this, [this, vectors] {
+    for (auto a : vectors)
+      a->setVisible(canvas->vector);
+  });
+  moreMenu = m;
+}
+void PaintEditor::showSide() {
+  bool on = canvas->vector && pieceOn("paint-buttons/layers") && settings.value("layers", false).toBool();
+  layers->setVisible(on);
+  side->setVisible(on);
+  if (on)
     side->setFixedWidth(QWidget::width() < 700 ? 150 : 190);
   else {
     side->setMinimumWidth(0);
@@ -713,13 +850,14 @@ void PaintEditor::refresh() {
   bool v = canvas->vector;
   for (auto b : vectorOnly)
     b->setVisible(v);
-  tools["reshape"]->setVisible(v);
-  tools["pen"]->setVisible(v);
+  for (auto key : {"reshape", "pen"})
+    tools[key]->setVisible(v && pieceShown(QString("paint-tools/") + key));
   if (layers)
-    showSide(!vectorTools || layersTab->isChecked());
+    showSide();
   showOptions();
   auto label = v ? T("Convert to Bitmap") : T("Convert to Vector");
-  convertButton->setText(convertButton->property("narrow").toBool() ? QString() : label);
+  bool tight = QWidget::width() - (layers && !layers->isHidden() ? 200 : 0) < 520;
+  convertButton->setText(tight ? QString() : label);
   convertButton->setToolTip(label);
   convertButton->setAccessibleName(label);
   convertButton->setIcon(icon(v ? "bitmap" : "vector", Qt::white));
@@ -796,7 +934,7 @@ void PaintEditor::setAway(bool on) {
   icons[windowButton] = on ? "popin" : "popout";
   windowButton->setText(on ? T("Put back") : T("Big window"));
   windowButton->setAccessibleName(windowButton->text());
-  compactTools(this, size().width() < 650);
+  compact();
   restyle();
 }
 void PaintEditor::clearCostume() {
@@ -805,7 +943,8 @@ void PaintEditor::clearCostume() {
 }
 
 static const Korean texts{
-    {"Big window", "큰 창"}, {"Put back", "되돌리기"},
+    {"More tools", "더 보기"}, {"Show layers", "레이어 보기"},
+    {"Arrange", "꾸미기"}, {"Big window", "큰 창"}, {"Put back", "되돌리기"},
     {"Upload font...", "글꼴 업로드..."}, {"Manage fonts...", "글꼴 관리..."},
     {"Merge", "합치기"}, {"Mask", "겹친 부분만"}, {"Subtract", "빼기"}, {"Exclude", "겹친 부분 제외"}, {"Center", "가운데로"},
     {"Combine shapes", "도형 합치기"}, {"Select two or more shapes first.", "먼저 도형을 두 개 이상 선택하세요."},

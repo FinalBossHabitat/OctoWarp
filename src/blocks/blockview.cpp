@@ -109,6 +109,22 @@ struct Builder {
   ScriptView &script;
   QSet<QString> seen;
 
+  // Blocks from here on, with those inside of them.
+  int count(QString id) {
+    int n = 0;
+    for (QSet<QString> met; !id.isEmpty() && !met.contains(id);) {
+      met << id;
+      const auto b = blocks.value(id).toObject();
+      if (b.isEmpty())
+        break;
+      n += !b["shadow"].toBool();
+      for (auto in : b["inputs"].toObject())
+        if (auto a = in.toArray(); a.at(1).isString())
+          n += count(a.at(1).toString());
+      id = b["next"].toString();
+    }
+    return n;
+  }
   BlockView *make(const QString &id) {
     if (id.isEmpty() || seen.contains(id))
       return nullptr;
@@ -125,7 +141,16 @@ struct Builder {
     v->cat = &categoryOf(v->op);
     const auto inputs = b["inputs"].toObject(), fields = b["fields"].toObject();
     const auto mutation = b["mutation"].toObject();
-    int row = 0;
+    int row = 0, hidden = 0;
+    if (ScriptView::folding && b["folded"].toBool()) {
+      if (v->op == "procedures_definition" || (v->spec && v->spec->shape == Shape::Hat))
+        hidden = count(b["next"].toString());
+      else if (v->spec)
+        for (auto &p : v->spec->parts)
+          if (p.kind == Part::Stmt)
+            hidden += count(inputs.value(p.name).toArray().at(1).toString());
+      v->folded = hidden > 0;
+    }
     if (v->cat->extension && v->spec) {
       static const QHash<QString, QString> icons = {
           {"pen", "pen"}, {"music", "music"}, {"text2speech", "speech"},
@@ -189,11 +214,13 @@ struct Builder {
             row);
     } else if (v->spec) {
       v->shape = v->spec->shape;
-      v->loop = v->spec->loop;
+      v->loop = v->spec->loop && !v->folded;
       if (v->op == "control_stop" &&
           field(fields, "STOP_OPTION") == "other scripts in sprite")
         v->shape = Shape::Command;
       for (auto &p : v->spec->parts) {
+        if (v->folded && p.kind == Part::Stmt)
+          break; // only the first line is left
         if (p.kind == Part::Label)
           label(*v, p.text, row);
         else if (p.kind == Part::Icon) {
@@ -227,6 +254,12 @@ struct Builder {
       }
     } else {
       unknown(*v, b, row);
+    }
+    if (v->folded) {
+      ViewItem i;
+      i.kind = ViewItem::Fold;
+      i.text = QString::fromUtf8("▶  ") + QString(T("%1 blocks folded")).arg(hidden);
+      v->items << i;
     }
     layout(*v);
     return v;
@@ -339,6 +372,8 @@ struct Builder {
       } else
         head = v;
       prev = v;
+      if (v->folded && v->shape == Shape::Hat)
+        break;
       id = blocks.value(id).toObject()["next"].toString();
     }
     return head;
@@ -452,6 +487,7 @@ struct Builder {
     case ViewItem::FieldMenu: return {textWidth(i.text) + 40, fieldH};
     case ViewItem::BoolSlot: return {slotW, fieldH};
     case ViewItem::Arg: return {textWidth(i.text) + 28, fieldH};
+    case ViewItem::Fold: return {textWidth(i.text) + 24, fieldH};
     case ViewItem::Child: return {i.child->w, i.child->h};
     default: return {};
     }
@@ -552,6 +588,12 @@ void paintBlock(QPainter &p, const BlockView &b) {
       p.setBrush(c.primary);
       p.drawRoundedRect(r, 16, 16);
       drawText(p, r.adjusted(14, 0, 0, 0), i.text, Qt::white);
+      break;
+    case ViewItem::Fold:
+      p.setPen(Qt::NoPen);
+      p.setBrush(QColor(0, 0, 0, 70));
+      p.drawRoundedRect(r, 6, 6);
+      drawText(p, r, i.text, Qt::white, true);
       break;
     default:
       break;
@@ -670,6 +712,43 @@ void ScriptView::paint(QPainter &p, const QString &selected, bool glow, const QR
       p.setPen(QPen(QColor("#fff200"), 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
       p.drawPath(b->path.translated(b->pos));
     }
+  p.restore();
+}
+bool BlockView::foldable() const {
+  if (!ScriptView::folding || folded || reporter())
+    return false;
+  if (shape == Shape::Hat)
+    return next;
+  return spec && std::any_of(items.begin(), items.end(), [](auto &i) { return i.kind == ViewItem::Stmt && i.child; });
+}
+QRectF BlockView::foldRect() const {
+  if (shape == Shape::Hat && (folded || foldable()))
+    return {pos.x() - 28, pos.y() + rowHeight[0] / 2 - 12, 24, 24};
+  if (foldable())
+    for (auto &i : items)
+      if (i.kind == ViewItem::Stmt)
+        return {pos.x(), pos.y() + i.rect.top() - 3, 17, 26};
+  return {};
+}
+void ScriptView::paintFolds(QPainter &p, const QRectF &visible) const {
+  p.save();
+  p.translate(pos);
+  p.setPen(Qt::NoPen);
+  for (auto &b : all) {
+    if (!b->rect().adjusted(-34, 0, 0, 0).intersects(visible))
+      continue;
+    auto r = b->foldRect();
+    if (r.isNull())
+      continue;
+    auto c = r.center();
+    bool hat = b->shape == Shape::Hat;
+    double s = hat ? 6 : 4.5;
+    p.setBrush(hat ? theme().text : QColor(Qt::white));
+    if (b->folded)
+      p.drawPolygon(QPolygonF{c + QPointF(-s / 2, -s), c + QPointF(s * .8, 0), c + QPointF(-s / 2, s)});
+    else
+      p.drawPolygon(QPolygonF{c + QPointF(-s, -s / 2), c + QPointF(s, -s / 2), c + QPointF(0, s * .8)});
+  }
   p.restore();
 }
 BlockView *ScriptView::hit(QPointF local) const {

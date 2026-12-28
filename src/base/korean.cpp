@@ -379,8 +379,6 @@ static const Korean texts{
     {"Delete %1 Blocks", "블록 %1개 삭제하기"},
     {"Delete Block", "블록 삭제하기"},
     {"Paste", "붙여넣기"},
-    {"Clean up Blocks", "블록 정리하기"},
-    {"Clean up", "블록 정리"},
     {"Delete all %1 blocks?", "블록 %1개를 모두 삭제할까요?"},
     {"Edit comment", "메모 편집"},
     {"Add comment", "메모 추가"},

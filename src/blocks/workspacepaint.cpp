@@ -79,8 +79,21 @@ void Workspace::drawCanvas(QPainter &p) {
     p.setOpacity(1);
   }
   QRectF visible(toWorld(c.topLeft()), QSizeF(c.size()) / zoom);
+  if (showAreas)
+    for (auto &s : scripts) {
+      auto &shown = preview && s->root == previewRoot ? preview : s;
+      auto r = areaOf(*shown);
+      if (r.isEmpty() || !r.intersects(visible))
+        continue;
+      auto tint = s->head->cat->primary;
+      tint.setAlpha(150);
+      p.setPen(QPen(tint, 1.5));
+      tint.setAlpha(38);
+      p.setBrush(tint);
+      p.drawRoundedRect(QRectF(toScreen(r.topLeft()), r.size() * zoom), 14 * zoom, 14 * zoom);
+    }
   for (auto &n : notes) { // connectors go beneath blocks
-    if (n.block.isEmpty())
+    if (n.block.isEmpty() || n.above)
       continue;
     if (auto s = scriptOf(n.block)) {
       auto v = s->find(n.block);
@@ -100,9 +113,11 @@ void Workspace::drawCanvas(QPainter &p) {
   for (auto &s : scripts) {
     if (preview && s->root == previewRoot)
       continue;
-    if (s->bounds.translated(s->pos).intersects(visible))
+    if (s->bounds.adjusted(-34, 0, 0, 0).translated(s->pos).intersects(visible)) {
       s->paint(p, s->find(flash) ? flash : s->find(selected) ? selected : QString(),
                glow.contains(s->root), visible.translated(-s->pos));
+      s->paintFolds(p, visible.translated(-s->pos));
+    }
   }
   if (preview)
     preview->paint(p);
@@ -141,6 +156,8 @@ void Workspace::drawCanvas(QPainter &p) {
       p.drawText(r.adjusted(10 * zoom, head + 8 * zoom, -10 * zoom, 4000),
                  Qt::TextWordWrap, n.text.isEmpty() ? T("Say something...") : n.text);
       p.restore();
+      if (n.above)
+        continue; // as large as its text
       p.setPen(QPen(QColor("#bca903"), 1.4));
       for (int k = 4; k <= 10; k += 3)
         p.drawLine(QPointF(r.right() - k, r.bottom() - 3), QPointF(r.right() - 3, r.bottom() - k));
