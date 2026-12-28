@@ -94,12 +94,13 @@ Editor::~Editor() {
   restorePoint.waitForFinished();
   qApp->removeEventFilter(this);
   vm.extensions = nullptr;
+  delete artWindow;
 }
 void Editor::warn(const QString &t, const QString &text) {
   if (headless)
     qWarning().noquote() << t << text;
   else
-    QMessageBox::warning(this, t, text);
+    QMessageBox::warning(front(), t, text);
 }
 void Editor::load(Project p, const QString &name) {
   vm.mic.stop();
@@ -110,6 +111,7 @@ void Editor::load(Project p, const QString &name) {
   position = 0;
   thumbs.clear();
   soundIndex.clear();
+  costumeIndex.clear();
   paintSignature.clear();
   soundSignature.clear();
   readConfig();
@@ -277,6 +279,8 @@ void Editor::apply(const Snapshot &from, const Snapshot &to, const QHash<int, QS
     if (i < 0 || a < 0 || b < 0)
       continue;
     auto &t = project.targets[i];
+    if (it.value().contains("currentCostume"))
+      costumeIndex.remove(it.key()); // the costumes themselves changed
     for (auto &k : it.value()) {
       auto was = from.targets[a].value(k), next = to.targets[b].value(k);
       if (entries.contains(k)) {
@@ -407,7 +411,7 @@ void Editor::refreshAssets() {
   bool back = onStage();
   tabs[1]->setText(back ? T("Backdrops") : T("Costumes"));
   addArt->setGlyph(back ? "backdrop" : "sprite");
-  if (tab == 1) {
+  if (tab == 1 || artWindow) {
     auto list = target()["costumes"].toArray();
     QVector<TileList::Tile> t;
     for (auto v : list) {
@@ -430,7 +434,13 @@ void Editor::refreshAssets() {
         tile.detail = QString("%1 x %2").arg(qCeil(s.width())).arg(qCeil(s.height()));
       }};
     }
-    int i = qBound(-1, target()["currentCostume"].toInt(), int(list.size()) - 1);
+    int live = target()["currentCostume"].toInt();
+    int i = qBound(-1, artWindow ? costumeIndex.value(current, live) : live, int(list.size()) - 1);
+    if (artWindow) {
+      if (i >= 0)
+        costumeIndex[current] = i;
+      artWindow->setWindowTitle((back ? T("Stage") : target()["name"].toString()) + " - " + tabs[1]->text());
+    }
     costumes->canRemove = list.size() > 1;
     costumes->setTiles(t, i);
     if (i < 0) {
@@ -451,7 +461,8 @@ void Editor::refreshAssets() {
           paint->clearCostume();
         }
     }
-  } else if (tab == 2) {
+  }
+  if (tab == 2) {
     auto list = target()["sounds"].toArray();
     QVector<TileList::Tile> t;
     for (auto v : list) {
@@ -558,15 +569,17 @@ void Editor::tick() {
     cloneLabel->setVisible(n && addonOn("clones"));
     cloneLabel->setText(addonFlag("clones", "showicononly") ? "⧉ " + QString::number(n) : T("Clones: %1").arg(n));
   }
-  if (frame % 30 == 0 && !fullscreen && (tab == 1 || tab == 2) && vm.flushAssets(project))
+  if (frame % 30 == 0 && !fullscreen && (tab == 1 || tab == 2 || artWindow) && vm.flushAssets(project))
     refreshAssets();
   stage->canDrag = !addonOn("disable-stage-drag-select") || (addonValue("disable-stage-drag-select", "drag_while_stopped").toBool() && !now);
 }
 void Editor::selectTarget(int uid) {
   if (project.indexOf(uid) < 0 || uid == current)
     return;
+  paint->finish(); // while the drawing still belongs to the selected sprite
   vm.flush(project);
   current = uid;
+  costumeIndex.remove(uid);
   refresh();
 }
 
@@ -589,6 +602,17 @@ QString keyName(QKeyEvent *e) {
   return e->text().left(1).toLower();
 }
 bool Editor::eventFilter(QObject *o, QEvent *e) {
+  if (artWindow && o == artWindow) {
+    if (e->type() == QEvent::Close)
+      QTimer::singleShot(0, this, [this] {
+        if (isVisible())
+          moveCostumes(false);
+      });
+    else if (e->type() == QEvent::DragEnter)
+      dragEnterEvent(static_cast<QDragEnterEvent *>(e));
+    else if (e->type() == QEvent::Drop)
+      dropEvent(static_cast<QDropEvent *>(e));
+  }
   if (o == divider && !fullscreen) {
     if (e->type() == QEvent::MouseButtonPress) {
       dragFrom = stage->width() + int(static_cast<QMouseEvent *>(e)->globalPosition().x());
@@ -631,9 +655,15 @@ bool Editor::eventFilter(QObject *o, QEvent *e) {
   return QMainWindow::eventFilter(o, e);
 }
 void Editor::closeEvent(QCloseEvent *e) {
-  if (!discard())
+  if (!discard()) {
     e->ignore();
-  else if (!headless && !fullscreen)
+    return;
+  }
+  if (artWindow) { // the program ends with the last window
+    settings.setValue("costumeWindow", artWindow->saveGeometry());
+    artWindow->hide();
+  }
+  if (!headless && !fullscreen)
     settings.setValue("window", saveGeometry());
 }
 void Editor::dragEnterEvent(QDragEnterEvent *e) {
