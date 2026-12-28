@@ -226,6 +226,11 @@ private:
   QTimer clock, smooth, autosave, recoveryTimer;
   QElapsedTimer sinceStep;
   int frame = 0;
+  void refreshStats(); // the line above the stage
+  void statsMenu();
+  bool statsOn() const;
+  QElapsedTimer sinceCount;
+  int pictures = 0, picturesPerSecond = 0;
   QSettings settings{"OctoWarp", "OctoWarp"};
   int volume = 100;
 
@@ -244,9 +249,10 @@ private:
   SoundEditor *sound = nullptr;
   TileList *costumes = nullptr, *sounds = nullptr, *sprites = nullptr, *stageTile = nullptr, *pack = nullptr;
   QWidget *packBody = nullptr;
-  QPushButton *flag = nullptr, *pause = nullptr, *stopButton = nullptr, *fullButton = nullptr, *muteButton = nullptr;
+  QPushButton *flag = nullptr, *pause = nullptr, *stopButton = nullptr, *fullButton = nullptr, *muteButton = nullptr, *statsButton = nullptr;
+  QSpacerItem *gapBelowStage = nullptr;
   QSlider *volumeSlider = nullptr;
-  QLabel *turboLabel = nullptr, *cloneLabel = nullptr, *blockLabel = nullptr, *backdropCount = nullptr;
+  QLabel *turboLabel = nullptr, *statsLabel = nullptr, *blockLabel = nullptr, *backdropCount = nullptr;
   QLineEdit *nameEdit = nullptr, *xEdit = nullptr, *yEdit = nullptr, *sizeEdit = nullptr, *dirEdit = nullptr;
   QPushButton *showButton = nullptr, *hideButton = nullptr;
   QVector<QWidget *> infoLabels;

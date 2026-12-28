@@ -175,6 +175,7 @@ void Editor::loadProjectExtensions() {
     auto row = new QHBoxLayout;
     row->addStretch();
     auto no = new QPushButton(T("Don't allow")), yes = new QPushButton(T("Allow selected"));
+    no->setObjectName("quiet");
     yes->setObjectName("primary");
     connect(no, &QPushButton::clicked, &m, &QDialog::reject);
     connect(yes, &QPushButton::clicked, &m, &QDialog::accept);

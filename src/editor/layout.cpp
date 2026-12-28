@@ -6,6 +6,7 @@ static const Korean texts{
     {"The costumes are open in their own window.", "모양이 별도의 창에 열려 있습니다."},
     {"Show the window", "창 보기"},
     {"Put back here", "여기로 되돌리기"},
+    {"Show FPS, clones and mouse position", "FPS·복제본 수·마우스 위치 표시"},
 };
 // Wayland does not tell where windows are, so a point cannot be found in another one.
 static bool sharedPositions() { return !QGuiApplication::platformName().startsWith("wayland"); }
@@ -699,16 +700,26 @@ void Editor::buildControls() {
   });
   last->addWidget(volumeSlider);
   muteButton->setVisible(addonOn("mute-project") || addonOn("vol-slider"));
-  cloneLabel = new QLabel;
-  cloneLabel->setStyleSheet("padding-left:6px;");
-  cloneLabel->hide();
-  first->addWidget(cloneLabel);
   turboLabel = new QLabel(T("Turbo Mode"));
   turboLabel->setStyleSheet("color:#ffab19;font-weight:bold;padding-left:6px;");
   first->addWidget(turboLabel);
   first->addStretch();
   last->addStretch();
+  statsButton = add(last, "stats", T("Show FPS, clones and mouse position"), [this] { statsMenu(); });
   fullButton = add(last, "full", T("Enter full screen mode"), [this] { setFullscreen(!fullscreen); });
+}
+void Editor::statsMenu() {
+  QMenu m(this);
+  for (auto [id, name] : {std::pair{"fps", "Frame counter"}, {"clones", "Clone counter"}, {"mouse-pos", "Mouse position"}}) {
+    auto a = m.addAction(T(name));
+    a->setCheckable(true);
+    a->setChecked(addonOn(id));
+    connect(a, &QAction::toggled, this, [this, id = QString(id)](bool on) {
+      setAddonOn(id, on);
+      layoutStage();
+    });
+  }
+  m.exec(statsButton->mapToGlobal(QPoint(0, statsButton->height())));
 }
 // The name, place, size and direction of the selected sprite.
 QWidget *Editor::buildInfo() {
@@ -918,7 +929,14 @@ QWidget *Editor::buildRight() {
   l->setContentsMargins(0, 0, 9, 8);
   l->setSpacing(0);
   buildControls();
-  l->addWidget(controls, 0, Qt::AlignHCenter);
+  l->addWidget(controls);
+  statsLabel = new QLabel;
+  statsLabel->setFixedHeight(20);
+  statsLabel->setIndent(6);
+  statsLabel->setTextFormat(Qt::PlainText);
+  // Never wider than the stage.
+  statsLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+  l->addWidget(statsLabel);
   stage = new StageView(vm);
   stage->setEditing(!fullscreen);
   if (!headless)
@@ -940,7 +958,8 @@ QWidget *Editor::buildRight() {
   });
 
   pane = new QWidget;
-  l->addSpacing(8);
+  gapBelowStage = new QSpacerItem(0, 8);
+  l->addItem(gapBelowStage);
   l->addWidget(pane, 1);
   auto row = new QHBoxLayout(pane);
   row->setContentsMargins(0, 0, 0, 0);
@@ -960,17 +979,32 @@ void Editor::layoutStage() {
   fullButton->setIcon(icon(fullscreen ? "unfull" : "full"));
   fullButton->setToolTip(fullscreen ? T("Exit full screen mode") : T("Enter full screen mode"));
   // The script area and the sprite list always keep some room.
-  int most = qMin(width() - 660, int((height() - 330) / ratio));
+  int line = statsOn() ? statsLabel->height() : 0;
+  statsLabel->setVisible(line);
+  refreshStats();
+  int most = qMin(width() - 660, int((height() - 330 - line) / ratio));
   int w = qBound(240, qRound(width() * stageShare), qMax(240, most));
+  auto column = static_cast<QVBoxLayout *>(right->layout());
   if (fullscreen) {
-    w = int(qMin(double(width()), (height() - controls->height()) / ratio));
+    // The stage takes the whole window. Fixed sizes would keep the window from getting smaller.
+    w = int(qMin(double(width()), (height() - controls->height() - line) / ratio));
     right->setMinimumWidth(0);
     right->setMaximumWidth(QWIDGETSIZE_MAX);
-  } else
+    stage->setMinimumSize(0, 0);
+    stage->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+    controls->setMinimumWidth(0);
+  } else {
     right->setFixedWidth(w + 9);
-  stage->setFixedSize(w, int(w * ratio));
-  controls->setFixedWidth(w);
-  controls->layout()->setContentsMargins(fullscreen ? 6 : 0, 0, fullscreen ? 6 : 0, 0);
+    stage->setFixedSize(w, int(w * ratio));
+    controls->setMinimumWidth(w);
+  }
+  controls->setMaximumWidth(fullscreen ? QWIDGETSIZE_MAX : w);
+  int side = fullscreen ? qMax(0, width() - w) / 2 : 0; // beside the stage
+  statsLabel->setContentsMargins(side, 0, side, 0);
+  column->setAlignment(stage, fullscreen ? Qt::Alignment() : Qt::AlignCenter);
+  column->setStretchFactor(stage, fullscreen ? 1 : 0);
+  gapBelowStage->changeSize(0, fullscreen ? 0 : 8);
+  controls->layout()->setContentsMargins(fullscreen ? side + 6 : 0, 0, fullscreen ? side + 6 : 0, 0);
   right->layout()->setContentsMargins(fullscreen ? QMargins() : QMargins(0, 0, 9, 8));
   for (auto h : infoLabels)
     h->setVisible(w >= 420);
@@ -978,12 +1012,12 @@ void Editor::layoutStage() {
   volumeSlider->setFixedWidth(fullscreen ? 140 : 80);
   right->layout()->activate();
 }
+// Only inside of the window, which keeps its size.
 void Editor::setFullscreen(bool on) {
   fullscreen = on;
   stage->setEditing(!on);
-  if (!headless)
-    on ? showFullScreen() : showNormal();
   layoutStage();
+  stage->setFocus(); // keys belong to the project
 }
 void Editor::setStageWidth(int w) {
   stageShare = double(w) / qMax(1, width());

@@ -81,7 +81,7 @@ void PaintCanvas::setTool(const QString &t) {
   hover = -1;
   if (t != "select" && t != "reshape")
     selected.clear();
-  setCursor(t == "select" || t == "reshape" ? Qt::ArrowCursor : t == "text" ? Qt::IBeamCursor : Qt::CrossCursor);
+  setCursor(clearCursor(t == "select" || t == "reshape" ? Qt::ArrowCursor : t == "text" ? Qt::IBeamCursor : Qt::CrossCursor));
   update();
 }
 void PaintCanvas::finish() {

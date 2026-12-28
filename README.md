@@ -44,7 +44,7 @@ Every push builds a Windows version on GitHub. Download `OctoWarp-Windows` from 
 - **Colors and fonts:** pick colors as HSB, RGB, OKHSL or hex, with opacity. Uploaded fonts are saved in the project and shared by all costumes. When a project uses a font that this computer does not have, OctoWarp tries the same font under its other names, then offers to add it from a file or from Google Fonts.
 - **Sounds:** upload or record with a microphone, trim and change the volume. Opens WAV, MP3, OGG and FLAC. New and edited sounds are saved as MP3.
 - **Layers:** a tree of the groups and shapes of a vector costume. Select, rename, hide, and drag to reorder or regroup.
-- **Stage:** drawn by the graphics card, with a fallback to the processor. Drag the divider next to it to change its size; double-click it for the real size.
+- **Stage:** drawn by the graphics card, with a fallback to the processor. The full screen button fills the window with it. The button beside that one shows or hides the frames per second, the number of clones and the mouse position. Drag the divider next to it to change its size; double-click it for the real size.
 - **Settings > Size, scrolling and graphics:** size of the interface (fits the screen at first), scrolling speed, graphics card, smooth edges, sharp pen lines, soft bitmaps and smoother movement.
 - **Addons:** on or off in the Addons window. The defaults come from `resources/addons.json`, a TurboWarp addon settings file, and other settings files can be imported.
 - **Languages:** English and Korean.

@@ -25,7 +25,7 @@ public:
 };
 const char *addonGroup(const QString &id) {
   static const QSet<QString> paint = {"onion-skinning", "paint-snap", "paint-skew", "bitmap-copy", "disable-paste-offset", "vector-tools", "color-picker", "pick-colors-from-stage"},
-                             stage = {"pause", "mute-project", "vol-slider", "clones", "disable-stage-drag-select", "hide-new-variables"},
+                             stage = {"pause", "mute-project", "vol-slider", "clones", "fps", "mouse-pos", "disable-stage-drag-select", "hide-new-variables"},
                              files = {"folders", "move-to-top-bottom", "expanded-backpack", "drag-drop", "mp3-sounds", "variable-manager", "block-count"};
   return paint.contains(id) ? "Costume editor" : stage.contains(id) ? "Stage" : files.contains(id) ? "Sprites and files" : "Blocks and scripts";
 }

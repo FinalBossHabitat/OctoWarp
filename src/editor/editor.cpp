@@ -589,16 +589,35 @@ void Editor::tick() {
   }
   if (auto t = vm.targetFor(current))
     workspace->setGlow(vm.glowing(t->sprite.get()));
-  if (++frame % 4 == 0 && !fullscreen) {
-    refreshInfo();
-    refreshVariables(false);
-    int n = vm.cloneCount();
-    cloneLabel->setVisible(n && addonOn("clones"));
-    cloneLabel->setText(addonFlag("clones", "showicononly") ? "⧉ " + QString::number(n) : T("Clones: %1").arg(n));
+  pictures += vm.drawing();
+  if (!sinceCount.isValid())
+    sinceCount.start();
+  else if (auto ms = sinceCount.elapsed(); ms >= 500) {
+    picturesPerSecond = int(std::round(pictures * 1000. / ms));
+    pictures = 0;
+    sinceCount.start();
+  }
+  if (++frame % 4 == 0) {
+    refreshStats();
+    if (!fullscreen) {
+      refreshInfo();
+      refreshVariables(false);
+    }
   }
   if (frame % 30 == 0 && !fullscreen && (tab == 1 || tab == 2 || artWindow) && vm.flushAssets(project))
     refreshAssets();
   stage->canDrag = !addonOn("disable-stage-drag-select") || (addonValue("disable-stage-drag-select", "drag_while_stopped").toBool() && !now);
+}
+bool Editor::statsOn() const { return addonOn("fps") || addonOn("clones") || addonOn("mouse-pos"); }
+void Editor::refreshStats() {
+  QStringList parts;
+  if (addonOn("fps"))
+    parts << QString("FPS %1").arg(picturesPerSecond);
+  if (addonOn("clones"))
+    parts << (addonFlag("clones", "showicononly") ? "⧉ %1" : T("Clones: %1")).arg(vm.cloneCount());
+  if (addonOn("mouse-pos"))
+    parts << QString("x %1  y %2").arg(qRound(vm.mouseX)).arg(qRound(vm.mouseY));
+  statsLabel->setText(parts.join("     "));
 }
 void Editor::selectTarget(int uid) {
   if (project.indexOf(uid) < 0 || uid == current)
@@ -692,7 +711,7 @@ void Editor::closeEvent(QCloseEvent *e) {
     settings.setValue("costumeWindow", artWindow->saveGeometry());
     artWindow->hide();
   }
-  if (!headless && !fullscreen)
+  if (!headless)
     settings.setValue("window", saveGeometry());
 }
 void Editor::dragEnterEvent(QDragEnterEvent *e) {

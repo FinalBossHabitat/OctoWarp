@@ -112,6 +112,9 @@ QPushButton:disabled { color:@faint; }
 QPushButton#flat { border:0; padding:0; }
 QPushButton#primary, QPushButton:default { background:@accent; color:white; border:1px solid @accent; }
 QPushButton#primary:hover { background:@accentdark; }
+QMessageBox QPushButton { background:@quiet; border:1px solid @quiet; }
+QPushButton#quiet { background:@quiet; color:@text; border:1px solid @quiet; }
+QPushButton#quiet:hover { background:@quieter; }
 QToolButton { background:transparent; border:0; border-radius:4px; font-size:11px; padding:2px; }
 QToolButton:hover { background:@soft; }
 QToolButton:checked { background:@accent; color:white; }
@@ -165,6 +168,8 @@ QLabel#hint { color:@faint; }
   put("@input", css(t.input));
   put("@soft", css(soft));
   put("@faint", css(faint));
+  put("@quieter", t.dark ? "#4c4c4c" : "#ced4dd");
+  put("@quiet", t.dark ? "#3a3a3a" : "#dfe3ea");
   put("@scroll", css(t.scrollbar));
   return s;
 }
@@ -286,6 +291,7 @@ void drawIcon(QPainter &p, const QString &name, const QRectF &r, QColor color) {
       {"lock", "<path F fill-rule='evenodd' d='M6 10V7a6 6 0 0112 0v3h2v12H4V10zm3 0h6V7a3 3 0 00-6 0z'/>"},
       {"bitmap", "<path F fill-rule='evenodd' d='M2 4h20v16H2zm3 13h14l-4.500-6-3.500 4-2-2zM7.500 7a1.700 1.700 0 100 3.400 1.700 1.700 0 000-3.400z'/>"},
       {"vector", "<path S d='M4 19C5 9 11 5 20 5'/><path F d='M2 17h4v4H2zM18 3h4v4h-4zM2 4h4v4H2z'/>"},
+      {"stats", "<path F d='M3 12h4v9H3zM10 3h4v18h-4zM17 8h4v13h-4z'/>"},
       {"list", "<path S stroke-width='2.400' d='M9 6h12M9 12h12M9 18h12'/><circle F cx='4' cy='6' r='1.800'/><circle F cx='4' cy='12' r='1.800'/><circle F cx='4' cy='18' r='1.800'/>"},
       {"snap", "<path F fill-rule='evenodd' d='M4 3h5v9a3 3 0 006 0V3h5v9a8 8 0 01-16 0z'/><path S d='M4 7h5M15 7h5' opacity='.5'/>"},
       {"onion", "<path S d='M9 3h12v12H9z' opacity='.5'/><path S d='M6 6h12v12H6z' opacity='.75'/><path F d='M3 9h12v12H3z'/>"},
@@ -548,6 +554,30 @@ void AddButton::paintEvent(QPaintEvent *) {
   drawIcon(p, name, QRectF(15, 15, 24, 24), Qt::white);
 }
 
+QCursor clearCursor(Qt::CursorShape shape) {
+  // Windows draws these two by inverting what is below, so they vanish on gray.
+  if ((shape != Qt::CrossCursor && shape != Qt::IBeamCursor) || QGuiApplication::platformName() != "windows")
+    return shape;
+  auto draw = [](bool cross) {
+    QPixmap art(64, 64);
+    art.setDevicePixelRatio(2);
+    art.fill(Qt::transparent);
+    QPainter p(&art);
+    for (auto pen : {QPen(Qt::white, 3.5), QPen(Qt::black, 1.5)}) {
+      pen.setCapStyle(pen.widthF() > 2 ? Qt::SquareCap : Qt::FlatCap);
+      p.setPen(pen);
+      if (cross)
+        p.drawLines({QLineF(16, 6, 16, 26), QLineF(6, 16, 26, 16)});
+      else
+        p.drawLines({QLineF(16, 7, 16, 25), QLineF(12, 7, 20, 7), QLineF(12, 25, 20, 25)});
+    }
+    p.end();
+    return QCursor(art, 16, 16);
+  };
+  static const QCursor cross = draw(true), beam = draw(false);
+  return shape == Qt::CrossCursor ? cross : beam;
+}
+
 Modal::Modal(QWidget *parent, const QString &title, QSize size)
     : QDialog(parent) {
   setWindowTitle(title);
@@ -592,6 +622,7 @@ QDialogButtonBox *Modal::buttons(const QString &ok) {
   auto b = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   b->button(QDialogButtonBox::Ok)->setText(ok);
   b->button(QDialogButtonBox::Ok)->setObjectName("primary");
+  b->button(QDialogButtonBox::Cancel)->setObjectName("quiet");
   connect(b, &QDialogButtonBox::accepted, this, &QDialog::accept);
   connect(b, &QDialogButtonBox::rejected, this, &QDialog::reject);
   body->addSpacing(8);
