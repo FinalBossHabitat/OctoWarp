@@ -115,6 +115,7 @@ void Editor::offerRecovery() {
   m.body->addSpacing(8);
   m.body->addLayout(row);
   auto later = new QPushButton(T("Not now")), open = new QPushButton(T("Open it"));
+  later->setObjectName("quiet");
   open->setObjectName("primary");
   open->setDefault(true);
   row->addStretch();

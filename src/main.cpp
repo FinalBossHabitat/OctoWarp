@@ -1,4 +1,5 @@
 #include "editor/editor.h"
+#include "base/addons.h"
 #include "editor/download.h"
 #include "project/folder.h"
 #include "project/merge.h"
@@ -212,6 +213,45 @@ struct SelfTest {
     e.setTab(0);
     return json() == whole;
   }
+  // The stage fills the window, and the line above it can be switched on and off.
+  static bool stageSize(Editor &e, const QString &shot) {
+    auto settle = [] {
+      for (int i = 0; i < 4; ++i)
+        QCoreApplication::processEvents();
+    };
+    const auto size = e.size();
+    const auto small = e.stage->size();
+    const bool had[] = {addonOn("fps"), addonOn("clones"), addonOn("mouse-pos")};
+    const char *ids[] = {"fps", "clones", "mouse-pos"};
+    for (auto id : ids)
+      setAddonOn(id, true);
+    e.vm.mouse(12, -34, false);
+    e.layoutStage();
+    settle();
+    bool ok = e.statsLabel->isVisible() && e.statsLabel->text().contains("FPS") && e.statsLabel->text().contains("x 12  y -34");
+    e.grab().save(shot + "-stats.png");
+    e.setFullscreen(true);
+    settle();
+    ok = ok && !e.isFullScreen() && e.size() == size && e.stage->width() == e.width() && e.stage->height() > small.height();
+    e.grab().save(shot + "-full.png");
+    if (QGuiApplication::platformName() == "offscreen") { // elsewhere the desktop decides
+      e.resize(size.width() - 200, size.height() - 100);
+      settle();
+      ok = ok && e.width() == size.width() - 200 && e.stage->width() == e.width();
+      e.resize(size);
+    }
+    e.setFullscreen(false);
+    for (auto id : ids)
+      setAddonOn(id, false);
+    e.layoutStage();
+    settle();
+    ok = ok && !e.statsLabel->isVisible() && e.size() == size && e.left->isVisible();
+    for (int i = 0; i < 3; ++i)
+      setAddonOn(ids[i], had[i]);
+    e.layoutStage();
+    settle();
+    return ok && e.stage->size() == small;
+  }
   // The program can end while the costumes are still in their window.
   static bool closing(Editor &e) {
     e.moveCostumes(true);
@@ -290,6 +330,8 @@ static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
   e.undo();
   if (!SelfTest::costumeWindow(e, args[4]))
     return 6;
+  if (!SelfTest::stageSize(e, args[4]))
+    return 10;
   if (!SelfTest::importing(e))
     return 8;
   if (!SelfTest::recording(e, args[4]))

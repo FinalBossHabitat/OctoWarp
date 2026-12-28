@@ -59,6 +59,7 @@ ClipP recordSound(QWidget *parent, Mixer &mixer, const std::function<void(bool)>
   m.body->addSpacing(8);
   m.body->addLayout(row);
   auto again = new QPushButton(T("Record again")), cancel = new QPushButton(T("Cancel")), save = new QPushButton(T("Save"));
+  cancel->setObjectName("quiet");
   save->setObjectName("primary");
   row->addWidget(again);
   row->addStretch();

@@ -79,6 +79,8 @@ void Editor::askAboutWeb(const QString &site) {
       row->addStretch();
       auto no = new QPushButton(site.isEmpty() ? T("Not now") : T("Don't allow"));
       auto yes = new QPushButton(site.isEmpty() ? T("Turn on") : T("Allow"));
+      no->setObjectName("quiet");
+      yes->setObjectName("primary");
       no->setDefault(true);
       connect(no, &QPushButton::clicked, &m, &QDialog::reject);
       connect(yes, &QPushButton::clicked, &m, &QDialog::accept);
@@ -416,7 +418,7 @@ static const Korean texts{
     {"%1 (inside the project)", "%1 (프로젝트에 들어 있음)"},
     {"Run without sandbox", "샌드박스 없이 실행"},
     {"Extensions that need full access to TurboWarp only partly work here. They cannot see your files either way.", "터보워프 내부 기능을 직접 쓰는 확장은 여기서 일부만 작동합니다. 어느 쪽이든 내 파일은 볼 수 없습니다."},
-    {"Allow selected", "선택한 항목 허용"},
+    {"Allow selected", "허용함"},
     {"The file could not be downloaded.", "파일을 내려받을 수 없습니다."},
     {"Press a key", "원하는 키를 누르세요"},
     {"Now: %1", "지금: %1"},

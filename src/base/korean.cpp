@@ -12,7 +12,7 @@ static const Korean texts{
     {"The connection is not encrypted.", "연결이 암호화되지 않습니다."},
     {"Not now", "나중에"},
     {"Don't allow", "허용 안 함"},
-    {"Allow", "허용"},
+    {"Allow", "허용함"},
     {"Turn on", "켜기"},
     {"Fetch", "가져오기"},
     {"This project contains the custom extension \"%1\". It cannot see your files, and it reaches the web only when you allow it. Load it?", "이 프로젝트에는 사용자 확장 \"%1\"이(가) 있습니다. 사용자의 파일은 볼 수 없고, 웹에는 허용한 경우에만 접속합니다. 불러올까요?"},
