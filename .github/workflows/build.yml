@@ -6,6 +6,9 @@ on:
   pull_request:
 permissions:
   contents: read
+# Files that did not change since the last run are not compiled again.
+env:
+  CCACHE_MAXSIZE: 500M
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
@@ -15,9 +18,15 @@ jobs:
     container: fedora:latest
     steps:
       - run: >-
-          dnf -y install git gcc-c++ cmake ninja-build pkgconf-pkg-config python3 google-noto-sans-fonts
+          dnf -y install git tar zstd ccache gcc-c++ cmake ninja-build pkgconf-pkg-config python3 google-noto-sans-fonts
           qt6-qtbase-devel qt6-qtsvg-devel qt6-qtdeclarative-devel libzip-devel SDL3-devel libsndfile-devel
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-linux-${{ github.run_id }}
+          restore-keys: ccache-linux-
+      - run: echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
       - run: cmake -S . -B build -G Ninja
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
@@ -33,7 +42,7 @@ jobs:
       LINUXDEPLOY: /opt/linuxdeploy
     steps:
       - run: >-
-          apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl file patchelf
+          apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl file patchelf zstd ccache
           g++ cmake ninja-build pkgconf python3 fonts-noto-core
           qt6-base-dev qt6-base-private-dev qt6-svg-dev qt6-declarative-dev qt6-wayland qt6-image-formats-plugins
           qt6-xdgdesktopportal-platformtheme fcitx5-frontend-qt6
@@ -42,9 +51,15 @@ jobs:
       - run: |
           curl -fsSL -o /opt/linuxdeploy https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           chmod +x /opt/linuxdeploy
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-appimage-${{ github.run_id }}
+          restore-keys: ccache-appimage-
+      - run: echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
       - run: cmake -S . -B build -G Ninja
       - run: cmake --build build -- -k 0
-      - run: ./package-linux.sh build OctoWarp-Linux-x86_64.AppImage
+      - run: packaging/package-linux.sh build OctoWarp-Linux-x86_64.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: OctoWarp-Linux
@@ -80,15 +95,15 @@ jobs:
           name: OctoWarp-Linux
       - run: chmod +x OctoWarp-Linux-x86_64.AppImage
       - name: Without a screen
-        run: python3 test.py ./OctoWarp-Linux-x86_64.AppImage
+        run: python3 tests/test.py ./OctoWarp-Linux-x86_64.AppImage
       - name: On X11
-        run: QT_QPA_PLATFORM=xcb xvfb-run -a python3 test.py ./OctoWarp-Linux-x86_64.AppImage
+        run: QT_QPA_PLATFORM=xcb xvfb-run -a python3 tests/test.py ./OctoWarp-Linux-x86_64.AppImage
       - name: On Wayland
         run: |
           export XDG_RUNTIME_DIR=$(mktemp -d)
           weston --backend=headless --socket=octo --idle-time=0 &
           for i in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/octo" ] && break; sleep .2; done
-          WAYLAND_DISPLAY=octo QT_QPA_PLATFORM=wayland python3 test.py ./OctoWarp-Linux-x86_64.AppImage
+          WAYLAND_DISPLAY=octo QT_QPA_PLATFORM=wayland python3 tests/test.py ./OctoWarp-Linux-x86_64.AppImage
 
   windows:
     runs-on: windows-latest
@@ -103,16 +118,22 @@ jobs:
           update: true
           install: zip
           pacboy: >-
-            gcc:p cmake:p ninja:p pkgconf:p python:p ntldd:p
+            gcc:p ccache:p cmake:p ninja:p pkgconf:p python:p ntldd:p
             qt6-base:p qt6-svg:p qt6-declarative:p qt6-tools:p qt6-translations:p
             libzip:p sdl3:p libsndfile:p
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-windows-${{ github.run_id }}
+          restore-keys: ccache-windows-
+      - run: echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
       - run: cmake -S . -B build -G Ninja
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
         env:
           SDL_AUDIODRIVER: dummy
       - name: Collect the program and its libraries
-        run: ./package-windows.sh build OctoWarp
+        run: packaging/package-windows.sh build OctoWarp
       # Outside of MSYS2, so that a missing library is noticed.
       - name: Test the collected program
         shell: pwsh
@@ -120,7 +141,7 @@ jobs:
           SDL_AUDIODRIVER: dummy
         run: |
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;$(Split-Path (Get-Command python).Source)"
-          python test.py OctoWarp/octowarp.exe
+          python tests/test.py OctoWarp/octowarp.exe
       - uses: actions/upload-artifact@v4
         with:
           name: OctoWarp-Windows

@@ -1,0 +1,889 @@
+#include "editor/editor.h"
+#include "base/addons.h"
+#include <cmath>
+
+// ---------------------------------------------------------------- layout
+
+void Editor::setLanguage(const QString &code) {
+  settings.setValue("language", code);
+  setKorean(code == "ko");
+  localizeBlocks();
+  applyTheme();
+}
+void Editor::applyTheme() {
+  auto name = title->text();
+  vm.flush(project);
+  buildUi();
+  title->setText(name);
+  markModified(modified);
+  refresh();
+}
+void Editor::buildUi() {
+  setStyleSheet(::styleSheet());
+  paintSignature.clear();
+  soundSignature.clear();
+  infoLabels.clear();
+  results = nullptr;
+  thumbs.clear();
+  auto body = new QWidget;
+  body->setObjectName("body");
+  auto l = new QVBoxLayout(body);
+  l->setContentsMargins(0, 0, 0, 0);
+  l->setSpacing(0);
+  menubar = buildMenuBar();
+  l->addWidget(menubar);
+  auto row = new QHBoxLayout;
+  row->setContentsMargins(0, 0, 0, 0);
+  row->setSpacing(0);
+  l->addLayout(row, 1);
+  left = buildLeft();
+  right = buildRight();
+  divider = new QWidget;
+  divider->setFixedWidth(9);
+  divider->setCursor(Qt::SplitHCursor);
+  divider->setToolTip(T("Drag to resize the stage. Double-click to show it at its real size."));
+  divider->installEventFilter(this);
+  row->addWidget(left, 1);
+  row->addWidget(divider);
+  row->addWidget(right);
+  setCentralWidget(body);
+  setTab(tab);
+  layoutStage();
+}
+QMenu *Editor::settingsMenu() {
+  auto m = new QMenu;
+  m->addAction(theme().dark ? T("Switch To Light Mode") : T("Switch To Dark Mode"), this, [this] {
+    settings.setValue("dark", !theme().dark);
+    setTheme(!theme().dark, theme().accent);
+    QTimer::singleShot(0, this, &Editor::applyTheme);
+  });
+  auto colors = m->addMenu(T("Block Colors"));
+  for (auto [name, id] : {std::pair{T("Original"), "three"}, {T("High Contrast"), "contrast"}, {T("Dark"), "dark"}}) {
+    auto a = colors->addAction(name, this, [this, id = QString(id)] {
+      settings.setValue("blocks", id);
+      setBlockTheme(id);
+      QTimer::singleShot(0, this, &Editor::applyTheme);
+    });
+    a->setCheckable(true);
+    a->setChecked(settings.value("blocks", "three") == id);
+  }
+  auto accents = m->addMenu(T("Accent"));
+  for (auto [name, c] : {std::pair{T("Red"), "#ff4c4c"}, {T("Purple"), "#855cd6"}, {T("Blue"), "#4c97ff"}}) {
+    QPixmap dot(32, 32);
+    dot.fill(QColor(c));
+    accents->addAction(dot, name, this, [this, c = QString(c)] {
+      settings.setValue("accent", c);
+      setTheme(theme().dark, QColor(c));
+      QTimer::singleShot(0, this, &Editor::applyTheme);
+    });
+  }
+  auto languages = m->addMenu(T("Language"));
+  for (auto [name, code] : {std::pair{"English", "en"}, {"한국어", "ko"}}) {
+    auto a = languages->addAction(name, this, [this, code = QString(code)] { setLanguage(code); });
+    a->setCheckable(true);
+    a->setChecked(isKorean() == (code == QLatin1String("ko")));
+  }
+  m->addSeparator();
+  m->addAction(T("Size, scrolling and graphics..."), this, &Editor::preferencesDialog);
+  return m;
+}
+QMenu *Editor::fileMenu() {
+  auto m = new QMenu;
+  m->addAction(T("New"), QKeySequence("Ctrl+N"), this, [this] {
+    if (discard())
+      load(Project::blank(), T("Project"));
+  });
+  m->addAction(T("New window"), this, [] {
+    QProcess::startDetached(programPath(), {});
+  });
+  m->addSeparator();
+  m->addAction(T("Load from your computer"), this, [this] {
+    if (!discard())
+      return;
+    auto path = QFileDialog::getOpenFileName(this, T("Load from your computer"), {}, T("Scratch projects (*.sb3 project.json)"));
+    if (!path.isEmpty())
+      openFile(path);
+  });
+  m->addAction(T("Open from a web address..."), this, &Editor::askUrl);
+  m->addAction(T("Save to your computer"), this, [this] { save(false); });
+  m->addAction(T("Save as..."), this, [this] { save(true); });
+  m->addSeparator();
+  m->addAction(T("Restore points"), this, &Editor::restorePoints);
+  m->addAction(T("Versions and working together (Git)..."), this, &Editor::versionsDialog);
+  return m;
+}
+QMenu *Editor::editMenu() {
+  auto m = new QMenu;
+  undoAction = m->addAction(T("Undo"), this, &Editor::undo);
+  redoAction = m->addAction(T("Redo"), this, &Editor::redo);
+  m->addSeparator();
+  turboAction = m->addAction("", this, [this] {
+    vm.opt.turbo = !vm.opt.turbo;
+    refreshButtons();
+  });
+  fpsAction = m->addAction("", this, [this] {
+    vm.opt.fps = vm.opt.fps == 60 ? 30 : 60;
+    clock.start(int(std::round(1000 / vm.opt.fps)));
+    refreshButtons();
+  });
+  m->addAction(T("Change Username"), this, [this] {
+    bool ok = false;
+    auto name = askText(this, T("Change Username"), T("New username:"), vm.opt.username, &ok).trimmed();
+    if (ok) {
+      vm.opt.username = name;
+      settings.setValue("username", name);
+    }
+  });
+  m->addSeparator();
+  m->addAction(T("Fonts in this project") + "...", this, &Editor::manageFonts);
+  m->addAction(T("Advanced Settings"), this, &Editor::advancedDialog);
+  return m;
+}
+void Editor::helpDialog() {
+  Modal m(this, T("Help"), {440, 0});
+  auto intro = new QLabel(T("Drag blocks from the left into the script area and press the green flag to run them."));
+  intro->setWordWrap(true);
+  m.body->addWidget(intro);
+  auto grid = new QGridLayout;
+  grid->setHorizontalSpacing(24);
+  int n = 0;
+  for (auto [keys, what] : {std::pair{"Ctrl+Z / Ctrl+Y", "Undo and redo"}, {"Ctrl+F", "Find in this sprite"}, {"Ctrl+S", "Save"}, {"Ctrl+O", "Load from your computer"}, {"Ctrl+Wheel", "Zoom"}, {"Shift+Green flag", "Turbo Mode"}}) {
+    auto k = new QLabel(T(keys));
+    k->setObjectName("head");
+    grid->addWidget(k, n, 0);
+    grid->addWidget(new QLabel(T(what)), n++, 1);
+  }
+  grid->setColumnStretch(1, 1);
+  m.body->addLayout(grid);
+  auto ok = new QPushButton(T("OK"));
+  ok->setObjectName("primary");
+  connect(ok, &QPushButton::clicked, &m, &QDialog::accept);
+  m.body->addSpacing(8);
+  m.body->addWidget(ok, 0, Qt::AlignRight);
+  ok->setFocus();
+  m.exec();
+}
+QWidget *Editor::buildMenuBar() {
+  auto bar = new QWidget;
+  bar->setObjectName("menubar");
+  bar->setAttribute(Qt::WA_StyledBackground);
+  bar->setFixedHeight(48);
+  auto l = new QHBoxLayout(bar);
+  l->setContentsMargins(4, 0, 8, 0);
+  l->setSpacing(0);
+  auto button = [&](const QString &ic, const QString &text, QMenu *menu, std::function<void()> fn = {}) {
+    auto b = new QPushButton(icon(ic, Qt::white), text);
+    b->setIconSize({20, 20});
+    b->setFixedHeight(48);
+    b->setFocusPolicy(Qt::NoFocus);
+    if (menu) {
+      menu->setParent(b, menu->windowFlags());
+      b->setMenu(menu);
+    } else
+      connect(b, &QPushButton::clicked, this, fn);
+    l->addWidget(b);
+  };
+  button("gear", T("Settings"), settingsMenu());
+  button("file", T("File"), fileMenu());
+  button("pencil", T("Edit"), editMenu());
+  button("puzzle", T("Addons"), nullptr, [this] { addonsDialog(); });
+  button("advanced", T("Advanced"), nullptr, [this] { advancedDialog(); });
+  l->addSpacing(12);
+  title = new QLineEdit(T("Project"));
+  title->setFixedSize(192, 36);
+  title->setAccessibleName(T("Project title"));
+  connect(title, &QLineEdit::textEdited, this, [this] { markModified(); });
+  l->addWidget(title);
+  blockLabel = new QLabel;
+  blockLabel->setStyleSheet("color:rgba(255,255,255,0.75);padding-left:10px;");
+  blockLabel->setVisible(addonOn("block-count"));
+  l->addWidget(blockLabel);
+  l->addStretch();
+  button("upload", T("Save to your computer"), nullptr, [this] { save(false); });
+  button("help", "", nullptr, [this] { helpDialog(); });
+  return bar;
+}
+void Editor::buildTabs(QVBoxLayout *to) {
+  auto row = new QHBoxLayout;
+  row->setSpacing(0);
+  row->setContentsMargins(0, 0, 0, 0);
+  to->addLayout(row);
+  const char *names[] = {"Code", "Costumes", "Sounds", "Variables"}, *icons[] = {"code", "brush", "sound", "list"};
+  for (int i = 0; i < 4; ++i) {
+    auto b = tabs[i] = new QPushButton(icon(icons[i]), T(names[i]));
+    b->setCheckable(true);
+    b->setAutoExclusive(true);
+    b->setFixedHeight(40);
+    b->setIconSize({20, 20});
+    b->setFocusPolicy(Qt::NoFocus);
+    b->setStyleSheet(QString("QPushButton{border:1px solid %1;border-bottom:0;border-radius:0;border-top-left-radius:16px;"
+                             "border-top-right-radius:16px;padding:0 20px;background:%2;}"
+                             "QPushButton:checked{background:%3;color:%4;}")
+                         .arg(theme().border.name(QColor::HexArgb), theme().panelAlt.name(), theme().panel.name(),
+                              theme().accent.name()));
+    connect(b, &QPushButton::clicked, this, [this, i] { setTab(i); });
+    row->addWidget(b);
+  }
+  tabs[3]->setVisible(addonOn("variable-manager"));
+  if (tab == 3 && !addonOn("variable-manager"))
+    tab = 0;
+  row->addSpacing(14);
+  findBox = new QLineEdit;
+  findBox->setObjectName("find");
+  findBox->setPlaceholderText(T("Find (Ctrl+F)"));
+  findBox->setAccessibleName(T("Find"));
+  findBox->setFixedWidth(197);
+  findBox->setVisible(addonOn("find-bar"));
+  connect(findBox, &QLineEdit::textEdited, this, &Editor::find);
+  connect(findBox, &QLineEdit::returnPressed, this, [this] {
+    if (results && results->count())
+      emit results->itemClicked(results->item(qMax(0, results->currentRow())));
+  });
+  row->addWidget(findBox);
+  row->addStretch();
+}
+void Editor::buildWorkspace() {
+  workspace = new Workspace;
+  pages->addWidget(workspace);
+  workspace->setGrid(true);
+  workspace->options = [this](const QString &s, const Obj &b) { return menuOptions(s, b); };
+  workspace->monitorShown = [this](const QString &op, const QString &id, const Obj &params) {
+    auto t = vm.targetFor(current);
+    auto m = t ? vm.monitor(op, t.get(), params, id, false) : nullptr;
+    return m && m->visible;
+  };
+  workspace->sampler = [this](QPoint g) { return stage->pickColor(g); };
+  connect(workspace, &Workspace::edited, this, [this](const QString &label, const Obj &b, const Obj &c) {
+    edit(label, 0, [&] {
+      auto &t = target();
+      const auto before = t["blocks"].toObject();
+      t["blocks"] = b;
+      t["comments"] = c;
+      adoptData(t, before);
+    });
+  });
+  connect(workspace, &Workspace::runRequested, this, [this](const QString &b) {
+    if (auto t = vm.targetFor(current))
+      vm.toggleScript(t, b);
+  });
+  connect(workspace, &Workspace::dragMoved, this, [this](QPoint g, bool on) {
+    int i = on ? sprites->tileAt(sprites->mapFromGlobal(g)) : -1;
+    if (sprites->marked != i) {
+      sprites->marked = i;
+      sprites->update();
+    }
+  });
+  connect(workspace, &Workspace::draggedOut, this, [this](const Obj &part, QPoint g) {
+    if (pack->parentWidget() && packBody->isVisible() && packBody->rect().contains(packBody->mapFromGlobal(g))) {
+      addToBackpack({{"type", "script"}, {"name", "code"}, {"blocks", part}});
+      return;
+    }
+    int i = sprites->rect().contains(sprites->mapFromGlobal(g)) ? sprites->tileAt(sprites->mapFromGlobal(g)) + 1 : 0;
+    if (!i && stageTile->rect().contains(stageTile->mapFromGlobal(g)))
+      i = -1;
+    if (!i)
+      return;
+    int to = project.uids.value(qMax(0, i));
+    if (to == current)
+      return;
+    edit(T("Copy blocks"), to, [&] {
+      auto &t = project.targets[qMax(0, i)];
+      auto all = t["blocks"].toObject();
+      auto fresh = blocks::extract(part, blocks::rootOf(part), true);
+      for (auto it = fresh.begin(); it != fresh.end(); ++it)
+        all[it.key()] = *it;
+      blocks::placeTop(all, blocks::rootOf(fresh), {40, 40});
+      const auto before = t["blocks"].toObject();
+      t["blocks"] = all;
+      adoptData(t, before);
+    });
+  });
+  connect(workspace, &Workspace::request, this, &Editor::handleRequest, Qt::QueuedConnection);
+  connect(workspace, &Workspace::monitorToggled, this,
+          [this](const QString &op, const QString &id, const QJsonObject &params, bool on) {
+            if (auto t = vm.targetFor(current))
+              vm.monitor(op, t.get(), params, id, true)->visible = on;
+            vm.redraw = true;
+            markModified();
+            workspace->update();
+          });
+  connect(workspace, &Workspace::extensionsWanted, this, &Editor::extensionLibrary);
+  connect(workspace, &Workspace::undoRequested, this, &Editor::undo);
+  connect(workspace, &Workspace::redoRequested, this, &Editor::redo);
+}
+// The list of costumes or sounds beside their editor. Returns its add button.
+AddButton *Editor::addAssetPage(TileList *&list, const QString &ic, QWidget *editor) {
+  auto p = new QFrame;
+  p->setObjectName("panel");
+  auto h = new QHBoxLayout(p);
+  h->setContentsMargins(1, 1, 1, 1);
+  h->setSpacing(0);
+  auto side = new QWidget;
+  side->setFixedWidth(152);
+  side->setAttribute(Qt::WA_StyledBackground);
+  side->setObjectName("side");
+  side->setStyleSheet("QWidget#side{background:" + theme().panelAlt.name() + ";border-right:1px solid " +
+                      theme().border.name(QColor::HexArgb) + ";}");
+  auto v = new QVBoxLayout(side);
+  v->setContentsMargins(0, 4, 1, 0);
+  v->setSpacing(0);
+  auto scroll = new QScrollArea;
+  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  list = new TileList({96, 96});
+  fillArea(scroll, list);
+  v->addWidget(scroll, 1);
+  auto foot = new QWidget;
+  foot->setFixedHeight(64);
+  v->addWidget(foot);
+  auto add = new AddButton(ic, foot);
+  add->move(49, 5);
+  h->addWidget(side);
+  h->addWidget(editor, 1);
+  pages->addWidget(p);
+  return add;
+}
+void Editor::buildCostumePage() {
+  paint = new PaintEditor;
+  paint->sampler = [this](QPoint g) { return stage->pickColor(g); };
+  addArt = addAssetPage(costumes, "sprite", paint);
+  addArt->addChoice("brush", T("Paint"), [this] { paintNew(false); });
+  addArt->addChoice("upload", T("Upload"), [this] { uploadCostume(false); });
+  addArt->addChoice("hdupload", T("HD Upload"), [this] { uploadHd(false); });
+  connect(paint, &PaintEditor::edited, this, [this](const QByteArray &data, const QString &format, QPointF center, int res) {
+    int i = costumes->selected;
+    edit(T("Edit costume"), current, [&] {
+      auto list = target()["costumes"].toArray();
+      if (i < 0 || i >= list.size())
+        return;
+      auto next = makeCostume(*project.assets, list[i].toObject()["name"].toString(), data, format, center.x(), center.y(), res);
+      list[i] = next;
+      target()["costumes"] = list;
+      paintSignature = QString("%1|%2|%3").arg(current).arg(i).arg(assetKey(next));
+    });
+  });
+  paint->ghosts = [this] { return ghosts(); };
+  paint->fonts = [this] {
+    QStringList names;
+    for (auto v : project.root["customFonts"].toArray())
+      names << v.toObject()["family"].toString();
+    return names;
+  };
+  connect(paint, &PaintEditor::fontsWanted, this, [this](bool upload) { upload ? uploadFonts() : manageFonts(); });
+  connect(paint, &PaintEditor::toolWanted, this, &Editor::costumeTool);
+  connect(paint, &PaintEditor::undoRequested, this, &Editor::undo);
+  connect(paint, &PaintEditor::redoRequested, this, &Editor::redo);
+  connect(paint, &PaintEditor::renamed, this, [this](const QString &n) { renameAsset("costumes", costumes->selected, n); });
+  connectAssetList(costumes, true);
+}
+void Editor::buildSoundPage() {
+  sound = new SoundEditor(vm.mixer);
+  auto add = addAssetPage(sounds, "addsound", sound);
+  add->addChoice("upload", T("Upload Sound"), [this] { uploadSound(); });
+  connect(sound, &SoundEditor::uploadWanted, this, [this] { uploadSound(); });
+  connect(sound, &SoundEditor::renamed, this, [this](const QString &n) { renameAsset("sounds", sounds->selected, n); });
+  connect(sound, &SoundEditor::edited, this, [this](ClipP clip, const QString &label) {
+    if (!clip)
+      return;
+    int i = sounds->selected;
+    auto list = target()["sounds"].toArray();
+    auto made = soundOf(i >= 0 && i < list.size() ? list[i].toObject()["name"].toString() : "sound1", *clip);
+    if (label == "new") {
+      addSound(made);
+      return;
+    }
+    if (i < 0 || i >= list.size())
+      return;
+    soundSignature = QString("%1|%2|%3").arg(current).arg(i).arg(assetKey(made));
+    edit(label, current, [&] {
+      list[i] = made;
+      target()["sounds"] = list;
+    });
+  });
+  connectAssetList(sounds, false);
+}
+// What the lists of costumes and of sounds have in common.
+void Editor::connectAssetList(TileList *list, bool art) {
+  const char *key = art ? "costumes" : "sounds";
+  connect(list, &TileList::picked, this, [this, art](int i) {
+    if (art) {
+      if (auto t = vm.targetFor(current))
+        vm.setCostumeIndex(*t, i);
+      vm.flush(project);
+      thumbs.remove("stage");
+    } else
+      soundIndex[current] = i;
+    refreshAssets();
+    refreshSprites();
+  });
+  list->folders = addonOn("folders");
+  connect(list, &TileList::folderWanted, this, [this, key](int i, const QString &f) {
+    renameAsset(key, i, f + "//" + target()[QLatin1String(key)].toArray()[i].toObject()["name"].toString().section("//", -1));
+  });
+  connect(list, &TileList::removeWanted, this, &Editor::removeAsset);
+  connect(list, &TileList::moved, this, [this, key, art](int from, int to) {
+    edit(T("Reorder"), current, [&] {
+      auto a = target()[QLatin1String(key)].toArray();
+      auto v = a.takeAt(from);
+      a.insert(to, v);
+      target()[QLatin1String(key)] = a;
+      if (art)
+        target()["currentCostume"] = to;
+      else
+        soundIndex[current] = to;
+    });
+  });
+  connect(list, &TileList::droppedOutside, this, [this, key, art](int i, QPoint g) {
+    auto a = target()[QLatin1String(key)].toArray()[i].toObject();
+    if (packBody->isVisible() && packBody->rect().contains(packBody->mapFromGlobal(g))) {
+      addToBackpack(packAsset(a, art ? "costume" : "sound"));
+      return;
+    }
+    int to = sprites->rect().contains(sprites->mapFromGlobal(g)) ? sprites->tileAt(sprites->mapFromGlobal(g)) : -1;
+    if (to >= 0)
+      art ? addCostume(a, project.uids[to + 1]) : addSound(a, project.uids[to + 1]);
+  });
+  connect(list, &TileList::menuWanted, this, [this, art](int i, QPoint g) {
+    QMenu m(this);
+    auto dup = m.addAction(T("duplicate")), exp = m.addAction(T("export")), pk = m.addAction(T("add to backpack"));
+    QAction *top = nullptr, *bottom = nullptr;
+    if (addonOn("move-to-top-bottom")) {
+      top = m.addAction(T("move to top"));
+      bottom = m.addAction(T("move to bottom"));
+    }
+    auto now = target()[art ? "costumes" : "sounds"].toArray();
+    folderMenu(m, art ? costumes : sounds, now[i].toObject()["name"].toString(),
+               [this, art, i](const QString &n) { renameAsset(art ? "costumes" : "sounds", i, n); });
+    m.addSeparator();
+    auto del = m.addAction(T("delete"));
+    auto a = m.exec(g);
+    if (a && (a == top || a == bottom))
+      emit(art ? costumes : sounds)->moved(i, a == top ? 0 : int(now.size()) - 1);
+    else if (a == dup)
+      duplicateAsset(i);
+    else if (a == exp)
+      exportAsset(i);
+    else if (a == pk)
+      addToBackpack(packAsset(target()[art ? "costumes" : "sounds"].toArray()[i].toObject(), art ? "costume" : "sound"));
+    else if (a == del)
+      removeAsset(i);
+  });
+}
+void Editor::buildBackpack(QVBoxLayout *to) {
+  auto packHead = new QPushButton(T("Backpack"));
+  packHead->setFixedHeight(29);
+  packHead->setFocusPolicy(Qt::NoFocus);
+  packHead->setStyleSheet("QPushButton{border-radius:0;border:1px solid " + theme().border.name(QColor::HexArgb) + ";background:" +
+                          theme().panel.name() + ";}");
+  to->addSpacing(8);
+  to->addWidget(packHead);
+  auto packScroll = new QScrollArea;
+  packBody = packScroll;
+  bool big = addonFlag("expanded-backpack", "upscale");
+  int rows = addonOn("expanded-backpack") ? qBound(1, addonValue("expanded-backpack", "rows").toInt(1), 4) : 1;
+  pack = new TileList(big ? QSize(112, 112) : QSize(80, 88));
+  packScroll->setFixedHeight(16 + rows * (big ? 120 : 96));
+  fillArea(packScroll, pack);
+  packScroll->setVisible(backpackOpen);
+  to->addWidget(packScroll);
+  connect(packHead, &QPushButton::clicked, this, [this] {
+    backpackOpen = !backpackOpen;
+    packBody->setVisible(backpackOpen);
+  });
+  connect(pack, &TileList::activated, this, [this](int i) { useBackpack(i, {}); });
+  connect(pack, &TileList::droppedOutside, this, &Editor::useBackpack);
+  connect(pack, &TileList::moved, this, [this](int from, int to) {
+    auto v = backpack.takeAt(from);
+    backpack.insert(to, v);
+    saveBackpack();
+  });
+  connect(pack, &TileList::removeWanted, this, [this](int i) {
+    if (QMessageBox::question(this, T("Backpack"), T("Delete this item from your backpack?")) != QMessageBox::Yes)
+      return;
+    backpack.removeAt(i);
+    saveBackpack();
+  });
+  refreshBackpack();
+}
+QWidget *Editor::buildLeft() {
+  auto w = new QWidget;
+  auto l = new QVBoxLayout(w);
+  l->setContentsMargins(0, 5, 0, 0);
+  l->setSpacing(0);
+  buildTabs(l);
+  pages = new QStackedWidget;
+  l->addWidget(pages, 1);
+  buildWorkspace();
+  buildCostumePage();
+  buildSoundPage();
+  pages->addWidget(buildVariables());
+  buildBackpack(l);
+  return w;
+}
+void Editor::buildControls() {
+  controls = new QWidget;
+  controls->setFixedHeight(45);
+  auto top = new QHBoxLayout(controls);
+  top->setContentsMargins(0, 0, 0, 0);
+  top->setSpacing(2);
+  // Two halves of the same width keep the pause button in the middle.
+  auto half = [&] {
+    auto g = new QWidget;
+    g->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto r = new QHBoxLayout(g);
+    r->setContentsMargins(0, 0, 0, 0);
+    r->setSpacing(2);
+    return r;
+  };
+  auto first = half(), last = half();
+  auto add = [&](QHBoxLayout *to, const QString &ic, const QString &tip, std::function<void()> fn) {
+    auto b = flatButton(ic, tip, 32);
+    connect(b, &QPushButton::clicked, this, fn);
+    to->addWidget(b);
+    return b;
+  };
+  top->addWidget(first->parentWidget(), 1);
+  flag = add(first, "flag", T("Go"), [this] {
+    if (QApplication::keyboardModifiers() & Qt::ShiftModifier)
+      vm.opt.turbo = !vm.opt.turbo;
+    else if (QApplication::keyboardModifiers() & Qt::ControlModifier && addonOn("mute-project"))
+      muteButton->click();
+    else {
+      vm.setPaused(false);
+      vm.greenFlag();
+    }
+    refreshButtons();
+  });
+  pause = add(top, "pause", T("Pause"), [this] {
+    vm.setPaused(!vm.isPaused());
+    refreshButtons();
+  });
+  pause->setVisible(addonOn("pause"));
+  top->addWidget(last->parentWidget(), 1);
+  stopButton = add(first, "stop", T("Stop"), [this] {
+    vm.setPaused(false);
+    vm.stopAll();
+    refreshButtons();
+  });
+  muteButton = add(last, "sound", T("Mute"), [this] { volumeSlider->setValue(volumeSlider->value() ? 0 : qMax(10, settings.value("volume", 100).toInt())); });
+  volumeSlider = new QSlider(Qt::Horizontal);
+  volumeSlider->setRange(0, 100);
+  volumeSlider->setFixedWidth(80);
+  volumeSlider->setFocusPolicy(Qt::NoFocus);
+  volumeSlider->setAccessibleName(T("Volume"));
+  volumeSlider->setValue(volume);
+  connect(volumeSlider, &QSlider::valueChanged, this, [this](int v) {
+    volume = v;
+    vm.mixer.setMaster(v / 100.);
+    if (v)
+      settings.setValue("volume", v);
+    refreshButtons();
+  });
+  last->addWidget(volumeSlider);
+  muteButton->setVisible(addonOn("mute-project") || addonOn("vol-slider"));
+  cloneLabel = new QLabel;
+  cloneLabel->setStyleSheet("padding-left:6px;");
+  cloneLabel->hide();
+  first->addWidget(cloneLabel);
+  turboLabel = new QLabel(T("Turbo Mode"));
+  turboLabel->setStyleSheet("color:#ffab19;font-weight:bold;padding-left:6px;");
+  first->addWidget(turboLabel);
+  first->addStretch();
+  last->addStretch();
+  fullButton = add(last, "full", T("Enter full screen mode"), [this] { setFullscreen(!fullscreen); });
+}
+// The name, place, size and direction of the selected sprite.
+QWidget *Editor::buildInfo() {
+  auto info = new QWidget;
+  info->setObjectName("info");
+  info->setAttribute(Qt::WA_StyledBackground);
+  info->setFixedHeight(100);
+  info->setStyleSheet("QWidget#info{background:" + theme().panelAlt.name() + ";border-top-left-radius:7px;border-top-right-radius:7px;border-bottom:1px solid " +
+                      theme().border.name(QColor::HexArgb) + ";} QLineEdit{padding:0 8px;}");
+  auto g = new QVBoxLayout(info);
+  g->setContentsMargins(12, 8, 12, 8);
+  auto one = new QHBoxLayout, two = new QHBoxLayout;
+  one->setSpacing(6);
+  two->setSpacing(6);
+  g->addLayout(one);
+  g->addLayout(two);
+  auto label = [&](QHBoxLayout *to, const QString &s, bool optional = true) {
+    auto h = new QLabel(s);
+    to->addWidget(h);
+    if (optional)
+      infoLabels << h;
+  };
+  auto field = [&](QHBoxLayout *to, const QString &name, int width) {
+    auto e = new QLineEdit;
+    e->setAccessibleName(name);
+    e->setToolTip(name);
+    if (width) {
+      e->setMinimumWidth(38);
+      e->setMaximumWidth(width);
+    }
+    to->addWidget(e, width ? 0 : 1);
+    return e;
+  };
+  label(one, T("Sprite"));
+  nameEdit = field(one, T("Sprite name"), 0);
+  connect(nameEdit, &QLineEdit::editingFinished, this, [this] {
+    auto n = nameEdit->text().trimmed();
+    if (onStage() || n.isEmpty() || n == target()["name"].toString()) {
+      refreshInfo();
+      return;
+    }
+    renameSprite(project.indexOf(current), n);
+  });
+  auto number = [this](QLineEdit *e, std::function<void(Target &, double)> fn) {
+    connect(e, &QLineEdit::editingFinished, this, [this, e, fn] {
+      bool ok;
+      double n = e->text().toDouble(&ok);
+      auto t = vm.targetFor(current);
+      if (ok && t && !t->stage() && e->isModified()) {
+        fn(*t, n);
+        vm.redraw = true;
+        markModified();
+      }
+      e->setModified(false);
+      refreshInfo();
+    });
+  };
+  auto glyph = [&](QHBoxLayout *to, const QString &n) {
+    auto h = new QLabel;
+    h->setPixmap(icon(n, theme().text).pixmap(14, 14));
+    to->addWidget(h);
+  };
+  glyph(one, "x");
+  xEdit = field(one, T("x position"), 58);
+  glyph(one, "y");
+  yEdit = field(one, T("y position"), 58);
+  number(xEdit, [this](Target &t, double n) { vm.moveTo(t, n, t.y); });
+  number(yEdit, [this](Target &t, double n) { vm.moveTo(t, t.x, n); });
+  label(two, T("Show"));
+  showButton = flatButton("eye", T("Show sprite"), 30);
+  hideButton = flatButton("eyeoff", T("Hide sprite"), 30);
+  for (auto b : {showButton, hideButton}) {
+    b->setCheckable(true);
+    b->setAutoExclusive(true);
+    two->addWidget(b);
+    connect(b, &QPushButton::clicked, this, [this, b] {
+      if (auto t = vm.targetFor(current); t && !t->stage()) {
+        t->visible = b == showButton;
+        vm.redraw = true;
+        markModified();
+      }
+    });
+  }
+  two->addStretch();
+  label(two, T("Size"));
+  sizeEdit = field(two, T("Size"), 58);
+  number(sizeEdit, [this](Target &t, double n) { vm.setSize(t, n); });
+  two->addStretch();
+  label(two, T("Direction"));
+  dirEdit = field(two, T("Direction"), 58);
+  number(dirEdit, [this](Target &t, double n) { vm.setDirection(t, n); });
+  auto dial = flatButton("redo", T("Direction and rotation style"), 24);
+  connect(dial, &QPushButton::clicked, this, &Editor::directionPopup);
+  two->addWidget(dial);
+  return info;
+}
+QWidget *Editor::buildSpritePanel() {
+  auto box = new QFrame;
+  box->setObjectName("panel");
+  auto v = new QVBoxLayout(box);
+  v->setContentsMargins(1, 1, 1, 1);
+  v->setSpacing(0);
+  v->addWidget(buildInfo());
+  auto area = new QScrollArea;
+  area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  sprites = new TileList({70, 64});
+  fillArea(area, sprites);
+  v->addWidget(area, 1);
+  auto addOne = new AddButton("sprite", box);
+  addOne->addChoice("brush", T("Paint"), [this] {
+    auto t = makeTarget(false, "Sprite1");
+    t["costumes"] = Arr{makeCostume(*project.assets, "costume1",
+                                    emptyDrawing, "svg", 0, 0)};
+    addSprite(t);
+    setTab(1);
+  });
+  addOne->addChoice("upload", T("Upload Sprite"), [this] { uploadSprite(); });
+  sprites->folders = addonOn("folders");
+  connect(sprites, &TileList::folderWanted, this, [this](int i, const QString &f) {
+    renameSprite(i + 1, f + "//" + project.targets[i + 1]["name"].toString().section("//", -1));
+  });
+  connect(sprites, &TileList::picked, this, [this](int i) { selectTarget(project.uids.value(i + 1)); });
+  connect(sprites, &TileList::removeWanted, this, [this](int i) { removeTarget(i + 1); });
+  connect(sprites, &TileList::moved, this, [this](int from, int to) {
+    edit(T("Reorder sprites"), 0, [&] {
+      project.targets.move(from + 1, to + 1);
+      project.uids.move(from + 1, to + 1);
+    });
+  });
+  connect(sprites, &TileList::droppedOutside, this, [this](int i, QPoint g) {
+    if (packBody->isVisible() && packBody->rect().contains(packBody->mapFromGlobal(g))) {
+      vm.flush(project);
+      addToBackpack({{"type", "sprite"}, {"name", project.targets[i + 1]["name"]},
+                     {"data", QString::fromLatin1(project.exportSprite(i + 1).toBase64())}});
+    }
+  });
+  connect(sprites, &TileList::menuWanted, this, [this](int i, QPoint g) {
+    QMenu m(this);
+    auto dup = m.addAction(T("duplicate")), exp = m.addAction(T("export")), pk = m.addAction(T("add to backpack"));
+    folderMenu(m, sprites, project.targets[i + 1]["name"].toString(), [this, i](const QString &n) { renameSprite(i + 1, n); });
+    m.addSeparator();
+    auto del = m.addAction(T("delete"));
+    auto a = m.exec(g);
+    if (a != dup && a != exp && a != pk && a != del)
+      return;
+    vm.flush(project);
+    if (a == dup)
+      duplicateTarget(i + 1);
+    else if (a == del)
+      removeTarget(i + 1);
+    else
+      try {
+        auto data = project.exportSprite(i + 1);
+        auto name = project.targets[i + 1]["name"].toString();
+        if (a == pk) {
+          addToBackpack({{"type", "sprite"}, {"name", name}, {"data", QString::fromLatin1(data.toBase64())}});
+          return;
+        }
+        auto path = QFileDialog::getSaveFileName(this, T("Export sprite"), name + ".sprite3", T("Sprites (*.sprite3)"));
+        if (path.isEmpty())
+          return;
+        QSaveFile f(path);
+        if (exp && (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit()))
+          throw f.errorString();
+      } catch (QString error) {
+        warn(T("Could not export the sprite"), error);
+      }
+  });
+  addOne->setProperty("corner", true); // the event filter keeps it there
+  return box;
+}
+QWidget *Editor::buildStagePanel() {
+  auto side = new QFrame;
+  side->setObjectName("panel");
+  side->setFixedWidth(72);
+  auto s = new QVBoxLayout(side);
+  s->setContentsMargins(3, 10, 3, 6);
+  s->setSpacing(5);
+  auto centred = [&](const QString &text, bool bold) {
+    auto h = new QLabel(text);
+    h->setAlignment(Qt::AlignCenter);
+    if (bold)
+      h->setObjectName("head");
+    s->addWidget(h);
+    return h;
+  };
+  centred(T("Stage"), true);
+  stageTile = new TileList({62, 64});
+  stageTile->canRemove = stageTile->canMove = false;
+  stageTile->setFixedHeight(76);
+  connect(stageTile, &TileList::picked, this, [this] { selectTarget(project.uids.value(0)); });
+  s->addWidget(stageTile);
+  centred(T("Backdrops"), false);
+  backdropCount = centred("1", false);
+  s->addStretch();
+  s->addSpacing(54);
+  auto addBack = new AddButton("backdrop", side);
+  addBack->addChoice("brush", T("Paint"), [this] { paintNew(true); });
+  addBack->addChoice("upload", T("Upload Backdrop"), [this] { uploadCostume(true); });
+  addBack->addChoice("hdupload", T("HD Upload"), [this] { uploadHd(true); });
+  addBack->setProperty("corner", true);
+  return side;
+}
+QWidget *Editor::buildRight() {
+  auto w = new QWidget;
+  auto l = new QVBoxLayout(w);
+  l->setContentsMargins(0, 0, 9, 8);
+  l->setSpacing(0);
+  buildControls();
+  l->addWidget(controls, 0, Qt::AlignHCenter);
+  stage = new StageView(vm);
+  stage->setEditing(!fullscreen);
+  if (!headless)
+    stage->useGpu(settings.value("gpu", true).toBool(), settings.value("smoothEdges", true).toBool());
+  l->addWidget(stage, 0, Qt::AlignCenter);
+  connect(stage, &StageView::targetMoved, this, [this](int uid) {
+    if (uid != current)
+      selectTarget(uid);
+    markModified();
+    refreshInfo();
+  });
+  connect(stage, &StageView::targetClicked, this, [this](int uid) {
+    if (!vm.busy())
+      selectTarget(uid);
+  });
+  connect(stage, &StageView::monitorEdited, this, [this] {
+    markModified();
+    workspace->update();
+  });
+
+  pane = new QWidget;
+  l->addSpacing(8);
+  l->addWidget(pane, 1);
+  auto row = new QHBoxLayout(pane);
+  row->setContentsMargins(0, 0, 0, 0);
+  row->setSpacing(8);
+  row->addWidget(buildSpritePanel(), 1);
+  row->addWidget(buildStagePanel());
+  return w;
+}
+void Editor::layoutStage() {
+  if (!stage)
+    return;
+  double ratio = double(vm.opt.height) / vm.opt.width;
+  menubar->setVisible(!fullscreen);
+  left->setVisible(!fullscreen);
+  pane->setVisible(!fullscreen);
+  divider->setVisible(!fullscreen);
+  fullButton->setIcon(icon(fullscreen ? "unfull" : "full"));
+  fullButton->setToolTip(fullscreen ? T("Exit full screen mode") : T("Enter full screen mode"));
+  // The script area and the sprite list always keep some room.
+  int most = qMin(width() - 660, int((height() - 330) / ratio));
+  int w = qBound(240, qRound(width() * stageShare), qMax(240, most));
+  if (fullscreen) {
+    w = int(qMin(double(width()), (height() - controls->height()) / ratio));
+    right->setMinimumWidth(0);
+    right->setMaximumWidth(QWIDGETSIZE_MAX);
+  } else
+    right->setFixedWidth(w + 9);
+  stage->setFixedSize(w, int(w * ratio));
+  controls->setFixedWidth(w);
+  controls->layout()->setContentsMargins(fullscreen ? 6 : 0, 0, fullscreen ? 6 : 0, 0);
+  right->layout()->setContentsMargins(fullscreen ? QMargins() : QMargins(0, 0, 9, 8));
+  for (auto h : infoLabels)
+    h->setVisible(w >= 420);
+  volumeSlider->setVisible(addonOn("vol-slider") && w >= 345);
+  volumeSlider->setFixedWidth(fullscreen ? 140 : 80);
+  right->layout()->activate();
+}
+void Editor::setFullscreen(bool on) {
+  fullscreen = on;
+  stage->setEditing(!on);
+  if (!headless)
+    on ? showFullScreen() : showNormal();
+  layoutStage();
+}
+void Editor::setStageWidth(int w) {
+  stageShare = double(w) / qMax(1, width());
+  layoutStage();
+}
+void Editor::resizeEvent(QResizeEvent *e) {
+  QMainWindow::resizeEvent(e);
+  layoutStage();
+}
+void Editor::setTab(int i) {
+  tab = i;
+  tabs[i]->setChecked(true);
+  pages->setCurrentIndex(i);
+  const char *icons[] = {"code", "brush", "sound", "list"};
+  for (int k = 0; k < 4; ++k)
+    tabs[k]->setIcon(icon(icons[k], k == i ? theme().accent : theme().text));
+  if (!project.targets.isEmpty()) {
+    vm.flushAssets(project);
+    refreshAssets();
+    refreshVariables(true);
+  }
+}

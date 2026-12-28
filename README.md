@@ -2,7 +2,7 @@
 
 A native C++20 and Qt 6 desktop editor for Scratch 3 projects, laid out like TurboWarp. It does not embed a browser.
 
-![OctoWarp showing Lagoon](preview.png)
+![OctoWarp showing Lagoon](docs/preview.png)
 
 ## Download
 
@@ -16,15 +16,23 @@ Get the newest version from [Releases](https://github.com/FinalBossHabitat/OctoW
 Install CMake 3.20+, pkg-config, Qt 6.5+ development packages for Widgets, Concurrent, Network, SVG, QML and OpenGL, and the development files of libzip, SDL3 and libsndfile. Python 3 is used for tests and benchmarking. Text to Speech uses `espeak-ng` when it is installed.
 
 ```sh
-cmake -S . -B build
-cmake --build build --parallel 6
+cmake -S . -B build -G Ninja
+cmake --build build
 ./build/octowarp
-./build/octowarp Lagoon.sb3
+./build/octowarp examples/Lagoon.sb3
 ```
+
+Common headers are precompiled (`-DOCTOWARP_PRECOMPILE=OFF` turns that off), and `ccache` is used when it is installed. Without Ninja, leave out `-G Ninja` and add `--parallel` to the second command.
 
 ### Windows
 
-Every push builds a Windows version on GitHub. Download `OctoWarp-Windows` from the run under Actions. To build it yourself, use MSYS2 UCRT64 with the packages listed in `.github/workflows/build.yml`, then run `package-windows.sh`.
+Every push builds a Windows version on GitHub. Download `OctoWarp-Windows` from the run under Actions. To build it yourself, use MSYS2 UCRT64 with the packages listed in `.github/workflows/build.yml`, then run `packaging/package-windows.sh`.
+
+## Folders
+
+- `src/`: the program. `base` has languages and addon settings, `ui` shared widgets, `project` the file format, `drawing` vector graphics, `runtime` everything that runs a project, `blocks` the script area, `stage` the stage, `costumes` the costume editor and `editor` the main window with its dialogs.
+- `resources/`: icons, addon defaults and the desktop entry.
+- `packaging/`, `tests/`, `examples/` and `docs/`.
 
 ## What it does
 
@@ -33,17 +41,34 @@ Every push builds a Windows version on GitHub. Download `OctoWarp-Windows` from 
 - **Tables:** rows and columns of values with their own blocks, stage monitors, a grid editor, loops over rows and columns, column maths, and CSV and JSON import and export.
 - **Running:** the core Scratch blocks plus Pen, Music, Text to Speech, Makey Makey and the TurboWarp blocks. Clones, monitors, turbo mode, pause, custom frame rate, interpolation, custom stage size and removable limits.
 - **Costumes:** draw or upload. Vector and bitmap editing, HD upload that keeps every pixel, a brush that draws shapes, an outline pen that joins lines, polygons, stars, point-by-point reshaping, gradients, smoothing, combining shapes, text styles, snapping, onion skinning and a canvas of any color. The buttons beside the canvas optimize, resize and recolor costumes, change fonts, set line widths and blend modes, and turn lines and text into shapes.
-- **Colors and fonts:** pick colors as HSB, RGB, OKHSL or hex, with opacity. Uploaded fonts are saved in the project and shared by all costumes.
+- **Colors and fonts:** pick colors as HSB, RGB, OKHSL or hex, with opacity. Uploaded fonts are saved in the project and shared by all costumes. When a project uses a font that this computer does not have, OctoWarp tries the same font under its other names, then offers to add it from a file or from Google Fonts.
 - **Sounds:** upload, trim and change the volume. Opens WAV, MP3, OGG and FLAC. New and edited sounds are saved as MP3.
 - **Layers:** a tree of the groups and shapes of a vector costume. Select, rename, hide, and drag to reorder or regroup.
 - **Stage:** drawn by the graphics card, with a fallback to the processor. Drag the divider next to it to change its size; double-click it for the real size.
 - **Settings > Size, scrolling and graphics:** size of the interface (fits the screen at first), scrolling speed, graphics card, smooth edges, sharp pen lines, soft bitmaps and smoother movement.
-- **Addons:** on or off in the Addons window. The defaults come from `addons.json`, a TurboWarp addon settings file, and other settings files can be imported.
+- **Addons:** on or off in the Addons window. The defaults come from `resources/addons.json`, a TurboWarp addon settings file, and other settings files can be imported.
 - **Languages:** English and Korean.
+- **Open from the web:** File > Open from a web address takes the address of an `.sb3` file (also GitHub, Dropbox and Google Drive pages), or the address or number of a shared Scratch project. `octowarp https://...` does the same.
+- **Versions and working together:** see below.
 - **Projects:** sprite import and export, undo for edits, restore points, light and dark themes.
 - **Built-in extensions:** native versions of Animated Text, Clipping & Blending, Tint, Sprite VFX, JSON, Local Storage, Files, Text Loader, Asset Manager and the blocks of RNG Unlimited.
 - **Web downloads:** off by default. Turn them on in Advanced Settings; each new site is asked about first.
 - **Custom extensions:** other JavaScript files run in an engine without file access. They can download only through the same permission.
+
+## Versions and working together
+
+File > Versions and working together needs the program Git. It saves the project as a folder with one text file per sprite and one line per block, so Git and GitHub can show what changed.
+
+- **Save a version** keeps the project as it is now. Any earlier version can be loaded again.
+- **Send and receive** exchanges versions with the others through a Git repository, for example a private one on GitHub. Signing in is left to Git.
+- **Join a project** copies the project of somebody else.
+
+Changes to different sprites, scripts, variables, costumes and sounds are combined automatically, and so are changes to different blocks of one script when it stays whole. When both changed the same thing, you choose. Nobody sees the changes of the others before they are sent; there is no live editing.
+
+```sh
+octowarp --convert project.sb3 folder        # and back: --convert folder project.sb3
+octowarp --merge base mine theirs result.sb3 # files or folders; lists conflicts, where mine counts
+```
 
 ## Limits
 
@@ -59,7 +84,7 @@ Every push builds a Windows version on GitHub. Download `OctoWarp-Windows` from 
 
 ```sh
 ctest --test-dir build --output-on-failure
-python3 benchmark.py build/octowarp
+python3 tests/benchmark.py build/octowarp
 QT_QPA_PLATFORM=offscreen build/octowarp --run project.sb3 300
 ```
 
