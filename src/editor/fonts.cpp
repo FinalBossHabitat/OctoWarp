@@ -73,11 +73,11 @@ bool Editor::addFont(const QString &path, const QString &as) {
   }
 }
 void Editor::uploadFonts() {
-  for (auto &p : QFileDialog::getOpenFileNames(this, T("Upload font..."), {}, T("Fonts (*.ttf *.otf *.woff *.woff2)")))
+  for (auto &p : QFileDialog::getOpenFileNames(front(), T("Upload font..."), {}, T("Fonts (*.ttf *.otf *.woff *.woff2)")))
     addFont(p);
 }
 void Editor::manageFonts() {
-  Modal m(this, T("Fonts in this project"), {460, 0});
+  Modal m(front(), T("Fonts in this project"), {460, 0});
   auto note = new QLabel(T("These fonts are saved inside the project file and can be used in every costume."));
   note->setWordWrap(true);
   note->setObjectName("hint");

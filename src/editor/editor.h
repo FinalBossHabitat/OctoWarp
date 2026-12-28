@@ -13,6 +13,7 @@ class Git;
 
 class Editor : public QMainWindow {
   Q_OBJECT
+  friend struct SelfTest;
 public:
   explicit Editor(bool headless = false);
   ~Editor() override;
@@ -65,6 +66,10 @@ private:
   void buildWorkspace();
   AddButton *addAssetPage(TileList *&list, const QString &icon, QWidget *editor);
   void buildCostumePage();
+  void moveCostumes(bool away); // into a window of their own, or back into the tab
+  void placeCostumes();
+  void showCostumes();
+  QWidget *front(); // the window in use, for dialogs
   void buildSoundPage();
   void connectAssetList(TileList *list, bool costumes);
   void buildBackpack(QVBoxLayout *to);
@@ -113,9 +118,9 @@ private:
   void addSound(Obj s, int uid = 0);
   void removeTarget(int index);
   void duplicateTarget(int index);
-  void removeAsset(int index);
-  void duplicateAsset(int index);
-  void exportAsset(int index);
+  void removeAsset(bool art, int index);
+  void duplicateAsset(bool art, int index);
+  void exportAsset(bool art, int index);
   void renameAsset(const char *key, int index, const QString &name);
   void renameSprite(int index, const QString &name);
   // Adds the folder commands to a tile menu; the callback gets the new name.
@@ -191,7 +196,9 @@ private:
   QHash<int, std::pair<Obj, qsizetype>> counted; // blocks of every target
   QString paintSignature, soundSignature;
   bool smoothMotion = false;
-  QHash<int, int> soundIndex, costumeIndex;
+  QHash<int, int> soundIndex;
+  QHash<int, int> costumeIndex; // drawn in the costume window, whatever scripts switch to
+  QWidget *artWindow = nullptr; // holds the costume editor while it is out of its tab
   QTimer clock, smooth, autosave;
   QElapsedTimer sinceStep;
   int frame = 0;
@@ -209,6 +216,7 @@ private:
   StageView *stage = nullptr;
   PaintEditor *paint = nullptr;
   AddButton *addArt = nullptr;
+  QWidget *artSlot = nullptr, *artPanel = nullptr, *artAway = nullptr;
   SoundEditor *sound = nullptr;
   TileList *costumes = nullptr, *sounds = nullptr, *sprites = nullptr, *stageTile = nullptr, *pack = nullptr;
   QWidget *packBody = nullptr;

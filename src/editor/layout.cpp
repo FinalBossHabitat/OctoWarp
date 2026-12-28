@@ -2,6 +2,14 @@
 #include "base/addons.h"
 #include <cmath>
 
+static const Korean texts{
+    {"The costumes are open in their own window.", "모양이 별도의 창에 열려 있습니다."},
+    {"Show the window", "창 보기"},
+    {"Put back here", "여기로 되돌리기"},
+};
+// Wayland does not tell where windows are, so a point cannot be found in another one.
+static bool sharedPositions() { return !QGuiApplication::platformName().startsWith("wayland"); }
+
 // ---------------------------------------------------------------- layout
 
 void Editor::setLanguage(const QString &code) {
@@ -47,6 +55,7 @@ void Editor::buildUi() {
   row->addWidget(divider);
   row->addWidget(right);
   setCentralWidget(body);
+  placeCostumes();
   setTab(tab);
   layoutStage();
 }
@@ -344,8 +353,33 @@ AddButton *Editor::addAssetPage(TileList *&list, const QString &ic, QWidget *edi
 }
 void Editor::buildCostumePage() {
   paint = new PaintEditor;
-  paint->sampler = [this](QPoint g) { return stage->pickColor(g); };
+  paint->sampler = [this](QPoint g) { return artWindow && !sharedPositions() ? QColor() : stage->pickColor(g); };
   addArt = addAssetPage(costumes, "sprite", paint);
+  // The tab keeps a place for the editor, with a note while it is elsewhere.
+  artPanel = pages->widget(pages->count() - 1);
+  pages->removeWidget(artPanel);
+  artSlot = new QWidget;
+  auto slot = new QVBoxLayout(artSlot);
+  slot->setContentsMargins(0, 0, 0, 0);
+  artAway = new QFrame;
+  artAway->setObjectName("panel");
+  slot->addWidget(artAway);
+  auto note = new QVBoxLayout(artAway);
+  note->setSpacing(12);
+  note->addStretch();
+  auto words = new QLabel(T("The costumes are open in their own window."));
+  words->setAlignment(Qt::AlignCenter);
+  words->setWordWrap(true);
+  note->addWidget(words);
+  auto find = new QPushButton(T("Show the window")), back = new QPushButton(T("Put back here"));
+  find->setObjectName("primary");
+  for (auto b : {find, back})
+    note->addWidget(b, 0, Qt::AlignCenter);
+  note->addStretch();
+  connect(find, &QPushButton::clicked, this, &Editor::showCostumes);
+  connect(back, &QPushButton::clicked, this, [this] { moveCostumes(false); }, Qt::QueuedConnection);
+  pages->addWidget(artSlot);
+  connect(paint, &PaintEditor::windowWanted, this, [this] { moveCostumes(!artWindow); }, Qt::QueuedConnection);
   addArt->addChoice("brush", T("Paint"), [this] { paintNew(false); });
   addArt->addChoice("upload", T("Upload"), [this] { uploadCostume(false); });
   addArt->addChoice("hdupload", T("HD Upload"), [this] { uploadHd(false); });
@@ -375,6 +409,75 @@ void Editor::buildCostumePage() {
   connect(paint, &PaintEditor::renamed, this, [this](const QString &n) { renameAsset("costumes", costumes->selected, n); });
   connectAssetList(costumes, true);
 }
+void Editor::placeCostumes() {
+  if (artWindow) {
+    // Changing the theme or the language makes a new editor.
+    while (auto old = artWindow->layout()->takeAt(0)) {
+      if (old->widget() != artPanel) {
+        old->widget()->hide();
+        old->widget()->deleteLater();
+      }
+      delete old;
+    }
+    artWindow->setStyleSheet(::styleSheet());
+    artWindow->layout()->addWidget(artPanel);
+  } else
+    artSlot->layout()->addWidget(artPanel);
+  artPanel->show();
+  artAway->setVisible(artWindow);
+  paint->setAway(artWindow);
+}
+void Editor::moveCostumes(bool away) {
+  if (away == bool(artWindow))
+    return;
+  paint->finish();
+  if (away) {
+    costumeIndex.clear();
+    // Without a parent, so that either window can be in front of the other.
+    artWindow = new QWidget(nullptr, Qt::Window);
+    artWindow->setObjectName("body");
+    artWindow->setAttribute(Qt::WA_StyledBackground);
+    artWindow->setAcceptDrops(true);
+    auto l = new QVBoxLayout(artWindow);
+    l->setContentsMargins(8, 8, 8, 8);
+    auto room = screen()->availableSize();
+    artWindow->setMinimumSize(QSize(680, 520).boundedTo(room * .95));
+    artWindow->resize((room * .8).boundedTo({1280, 900}).expandedTo(artWindow->minimumSize()));
+    if (!headless)
+      artWindow->restoreGeometry(settings.value("costumeWindow").toByteArray());
+    auto key = [this](QKeySequence k, auto fn) {
+      connect(new QShortcut(k, artWindow), &QShortcut::activated, this, fn);
+    };
+    key(QKeySequence::Undo, [this] { undo(); });
+    key(QKeySequence::Redo, [this] { redo(); });
+    if (QKeySequence(QKeySequence::Redo) != QKeySequence("Ctrl+Y"))
+      key(QKeySequence("Ctrl+Y"), [this] { redo(); });
+    key(QKeySequence::Save, [this] { save(false); });
+    placeCostumes();
+    setTab(0);
+    artWindow->show();
+  } else {
+    if (!headless)
+      settings.setValue("costumeWindow", artWindow->saveGeometry());
+    auto old = std::exchange(artWindow, nullptr);
+    placeCostumes();
+    old->hide();
+    old->deleteLater();
+    setTab(1);
+    activateWindow();
+  }
+}
+void Editor::showCostumes() {
+  if (!artWindow) {
+    setTab(1);
+    return;
+  }
+  artWindow->setWindowState(artWindow->windowState() & ~Qt::WindowMinimized);
+  artWindow->show();
+  artWindow->raise();
+  artWindow->activateWindow();
+}
+QWidget *Editor::front() { return artWindow && artWindow->isActiveWindow() ? artWindow : this; }
 void Editor::buildSoundPage() {
   sound = new SoundEditor(vm.mixer);
   auto add = addAssetPage(sounds, "addsound", sound);
@@ -408,6 +511,7 @@ void Editor::connectAssetList(TileList *list, bool art) {
     if (art) {
       if (auto t = vm.targetFor(current))
         vm.setCostumeIndex(*t, i);
+      costumeIndex[current] = i;
       vm.flush(project);
       thumbs.remove("stage");
     } else
@@ -419,20 +523,24 @@ void Editor::connectAssetList(TileList *list, bool art) {
   connect(list, &TileList::folderWanted, this, [this, key](int i, const QString &f) {
     renameAsset(key, i, f + "//" + target()[QLatin1String(key)].toArray()[i].toObject()["name"].toString().section("//", -1));
   });
-  connect(list, &TileList::removeWanted, this, &Editor::removeAsset);
+  connect(list, &TileList::removeWanted, this, [this, art](int i) { removeAsset(art, i); });
   connect(list, &TileList::moved, this, [this, key, art](int from, int to) {
     edit(T("Reorder"), current, [&] {
       auto a = target()[QLatin1String(key)].toArray();
       auto v = a.takeAt(from);
       a.insert(to, v);
       target()[QLatin1String(key)] = a;
-      if (art)
+      if (art) {
         target()["currentCostume"] = to;
-      else
+        costumeIndex[current] = to;
+      } else
         soundIndex[current] = to;
     });
   });
   connect(list, &TileList::droppedOutside, this, [this, key, art](int i, QPoint g) {
+    // What lies below the costume window is not meant.
+    if (art && artWindow && (!sharedPositions() || artWindow->frameGeometry().contains(g)))
+      return;
     auto a = target()[QLatin1String(key)].toArray()[i].toObject();
     if (packBody->isVisible() && packBody->rect().contains(packBody->mapFromGlobal(g))) {
       addToBackpack(packAsset(a, art ? "costume" : "sound"));
@@ -443,7 +551,7 @@ void Editor::connectAssetList(TileList *list, bool art) {
       art ? addCostume(a, project.uids[to + 1]) : addSound(a, project.uids[to + 1]);
   });
   connect(list, &TileList::menuWanted, this, [this, art](int i, QPoint g) {
-    QMenu m(this);
+    QMenu m(front());
     auto dup = m.addAction(T("duplicate")), exp = m.addAction(T("export")), pk = m.addAction(T("add to backpack"));
     QAction *top = nullptr, *bottom = nullptr;
     if (addonOn("move-to-top-bottom")) {
@@ -459,13 +567,13 @@ void Editor::connectAssetList(TileList *list, bool art) {
     if (a && (a == top || a == bottom))
       emit(art ? costumes : sounds)->moved(i, a == top ? 0 : int(now.size()) - 1);
     else if (a == dup)
-      duplicateAsset(i);
+      duplicateAsset(art, i);
     else if (a == exp)
-      exportAsset(i);
+      exportAsset(art, i);
     else if (a == pk)
       addToBackpack(packAsset(target()[art ? "costumes" : "sounds"].toArray()[i].toObject(), art ? "costume" : "sound"));
     else if (a == del)
-      removeAsset(i);
+      removeAsset(art, i);
   });
 }
 void Editor::buildBackpack(QVBoxLayout *to) {
@@ -704,7 +812,7 @@ QWidget *Editor::buildSpritePanel() {
     t["costumes"] = Arr{makeCostume(*project.assets, "costume1",
                                     emptyDrawing, "svg", 0, 0)};
     addSprite(t);
-    setTab(1);
+    showCostumes();
   });
   addOne->addChoice("upload", T("Upload Sprite"), [this] { uploadSprite(); });
   sprites->folders = addonOn("folders");

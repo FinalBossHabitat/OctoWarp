@@ -237,7 +237,7 @@ QVector<PaintEditor::Ghost> Editor::ghosts() {
 void Editor::costumeTool(const QString &what) {
   int at = costumes->selected;
   auto run = [&](const QString &title, bool copies, auto controls, const std::function<bool(Art &)> &change) {
-    batch(this, project, current, at, title, copies, controls, change, [&](const std::function<void()> &fn) {
+    batch(front(), project, current, at, title, copies, controls, change, [&](const std::function<void()> &fn) {
       paintSignature.clear();
       edit(title, current, fn);
     });

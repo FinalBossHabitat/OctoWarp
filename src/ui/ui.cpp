@@ -192,6 +192,8 @@ void drawIcon(QPainter &p, const QString &name, const QRectF &r, QColor color) {
       {"large", "<path S d='M2 4h20v16H2z'/><path F d='M12 4h10v9H12zM12 14h10v6H12z' opacity='.75'/>"},
       {"full", "<path S stroke-width='2.400' d='M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5M4 4l6 6M20 4l-6 6M20 20l-6-6M4 20l6-6'/>"},
       {"unfull", "<path S stroke-width='2.400' d='M9 3v6H3M15 3v6h6M15 21v-6h6M9 21v-6H3'/>"},
+      {"popout", "<path S stroke-width='2.400' d='M10 4H3v17h17v-7M14 3h7v7M20 4l-9 9'/>"},
+      {"popin", "<path S stroke-width='2.400' d='M10 4H3v17h17v-7M11 6v7h7M12 12l9-9'/>"},
       {"eye", "<path F fill-rule='evenodd' d='M12 5c6 0 10 5 11 7-1 2-5 7-11 7S2 14 1 12c1-2 5-7 11-7zm0 2.500a4.500 4.500 0 100 9 4.500 4.500 0 000-9zm0 2a2.500 2.500 0 110 5 2.500 2.500 0 010-5z'/>"},
       {"eyeoff", "<path S d='M2 12c2-3.500 5.500-6 10-6s8 2.500 10 6c-2 3.500-5.500 6-10 6S4 15.500 2 12zM4 20L20 4'/><circle S cx='12' cy='12' r='3'/>"},
       {"x", "<path S d='M2 12h20M6 8l-4 4 4 4M18 8l4 4-4 4'/>"},
@@ -478,6 +480,10 @@ void AddButton::openTray() {
     return;
   // The tray is made once: replacing it here would delete widgets that a mouse
   // event is still being delivered to.
+  if (tray && tray->parentWidget() != window()) { // moved to another window since
+    tray->deleteLater();
+    tray = nullptr;
+  }
   if (!tray)
     buildTray();
   auto at = mapTo(window(), QPoint(width() / 2 - tray->width() / 2, 6 - tray->height()));

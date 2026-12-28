@@ -22,6 +22,8 @@ public:
                   QPointF center, double resolution, bool fit = true);
   void clearCostume();
   void setPage(QSize size);
+  void finish(); // closes text entry and floating selections
+  void setAway(bool on); // in a window of its own
   void listFonts();
   void useFont(const QString &name); // for the selected text and what comes next
   std::function<QColor(QPoint)> sampler;
@@ -35,6 +37,7 @@ signals:
   void renamed(QString name);
   void undoRequested();
   void redoRequested();
+  void windowWanted(); // into a window of its own, or back
 
 protected:
   void resizeEvent(QResizeEvent *e) override;
@@ -76,7 +79,7 @@ private:
   ColorPicker *picker;
   QColor fill = QColor("#9966ff"), stroke = QColor("#000000");
   bool hasStroke = false;
-  QToolButton *onion = nullptr, *snap = nullptr;
+  QToolButton *onion = nullptr, *snap = nullptr, *windowButton = nullptr;
   struct Option {
     QWidget *box;
     std::function<bool(const QString &tool, bool vector)> when;

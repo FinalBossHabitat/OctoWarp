@@ -59,6 +59,7 @@ void PaintEditor::buildCommands(QVBoxLayout *l) {
   action(one, "front", T("Front"), [this] { canvas->reorder(2); }, true);
   action(one, "back", T("Back"), [this] { canvas->reorder(-2); }, true);
   one->addStretch();
+  windowButton = action(one, "popout", T("Big window"), [this] { emit windowWanted(); });
   auto two = new QHBoxLayout;
   two->setSpacing(4);
   l->addLayout(two);
@@ -785,12 +786,21 @@ void PaintEditor::setCostume(const QString &n, const QByteArray &data, bool vect
     canvas->fitView();
   refresh();
 }
+void PaintEditor::finish() { canvas->finish(); }
+void PaintEditor::setAway(bool on) {
+  icons[windowButton] = on ? "popin" : "popout";
+  windowButton->setText(on ? T("Put back") : T("Big window"));
+  windowButton->setAccessibleName(windowButton->text());
+  compactTools(this, size().width() < 650);
+  restyle();
+}
 void PaintEditor::clearCostume() {
   content->hide();
   empty->show();
 }
 
 static const Korean texts{
+    {"Big window", "큰 창"}, {"Put back", "되돌리기"},
     {"Upload font...", "글꼴 업로드..."}, {"Manage fonts...", "글꼴 관리..."},
     {"Merge", "합치기"}, {"Mask", "겹친 부분만"}, {"Subtract", "빼기"}, {"Exclude", "겹친 부분 제외"}, {"Center", "가운데로"},
     {"Combine shapes", "도형 합치기"}, {"Select two or more shapes first.", "먼저 도형을 두 개 이상 선택하세요."},

@@ -44,6 +44,7 @@ void Editor::addCostume(Obj c, int uid) {
     a << c;
     t["costumes"] = a;
     t["currentCostume"] = int(a.size()) - 1;
+    costumeIndex[uid] = int(a.size()) - 1;
   });
 }
 void Editor::addSound(Obj s, int uid) {
@@ -60,30 +61,30 @@ void Editor::addSound(Obj s, int uid) {
     soundIndex[uid] = int(a.size()) - 1;
   });
 }
-void Editor::removeAsset(int i) {
-  const char *key = tab == 1 ? "costumes" : "sounds";
+void Editor::removeAsset(bool art, int i) {
+  const char *key = art ? "costumes" : "sounds";
   auto a = target()[QLatin1String(key)].toArray();
-  if (i < 0 || i >= a.size() || (tab == 1 && a.size() < 2))
+  if (i < 0 || i >= a.size() || (art && a.size() < 2))
     return;
-  edit(tab == 1 ? T("Delete costume") : T("Delete sound"), current, [&] {
+  edit(art ? T("Delete costume") : T("Delete sound"), current, [&] {
     a.removeAt(i);
     target()[QLatin1String(key)] = a;
-    int &at = tab == 1 ? costumeIndex[current] : soundIndex[current];
-    if (tab == 1)
-      at = target()["currentCostume"].toInt();
-    at = qBound(0, i < at ? at - 1 : at, qMax(0, int(a.size()) - 1));
-    if (tab == 1)
-      target()["currentCostume"] = at;
+    auto after = [&](int at) { return qBound(0, i < at ? at - 1 : at, qMax(0, int(a.size()) - 1)); };
+    if (art) {
+      target()["currentCostume"] = after(target()["currentCostume"].toInt());
+      costumeIndex[current] = after(costumes->selected);
+    } else
+      soundIndex[current] = after(soundIndex[current]);
   });
 }
-void Editor::duplicateAsset(int i) {
-  auto o = target()[tab == 1 ? "costumes" : "sounds"].toArray().at(i).toObject();
-  tab == 1 ? addCostume(o) : addSound(o);
+void Editor::duplicateAsset(bool art, int i) {
+  auto o = target()[art ? "costumes" : "sounds"].toArray().at(i).toObject();
+  art ? addCostume(o) : addSound(o);
 }
-void Editor::exportAsset(int i) {
-  auto o = target()[tab == 1 ? "costumes" : "sounds"].toArray().at(i).toObject();
+void Editor::exportAsset(bool art, int i) {
+  auto o = target()[art ? "costumes" : "sounds"].toArray().at(i).toObject();
   auto ext = o["dataFormat"].toString();
-  auto path = QFileDialog::getSaveFileName(this, T("Export"), o["name"].toString() + "." + ext, "*." + ext);
+  auto path = QFileDialog::getSaveFileName(front(), T("Export"), o["name"].toString() + "." + ext, "*." + ext);
   if (path.isEmpty())
     return;
   try {
@@ -160,7 +161,7 @@ void Editor::uploadSprite() {
   }
 }
 void Editor::uploadCostume(bool backdrop) {
-  auto paths = QFileDialog::getOpenFileNames(this, backdrop ? T("Upload Backdrop") : T("Upload Costume"), {}, T(pictureFiles));
+  auto paths = QFileDialog::getOpenFileNames(front(), backdrop ? T("Upload Backdrop") : T("Upload Costume"), {}, T(pictureFiles));
   if (backdrop && !paths.isEmpty())
     selectTarget(project.uids[0]);
   for (auto &p : paths)
@@ -215,7 +216,7 @@ void Editor::paintNew(bool backdrop) {
     selectTarget(project.uids[0]);
   addCostume(makeCostume(*project.assets, onStage() ? "backdrop1" : "costume1",
                          emptyDrawing, "svg", 0, 0));
-  setTab(1);
+  showCostumes();
 }
 Obj Editor::soundOf(const QString &name, const Clip &clip) {
   if (addonOn("mp3-sounds"))
@@ -225,7 +226,7 @@ Obj Editor::soundOf(const QString &name, const Clip &clip) {
   return makeSound(*project.assets, name, encodeWav(clip), "wav", clip.rate, int(clip.frames()));
 }
 void Editor::uploadHd(bool backdrop) {
-  auto paths = QFileDialog::getOpenFileNames(this, T("HD Upload"), {}, T("Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)"));
+  auto paths = QFileDialog::getOpenFileNames(front(), T("HD Upload"), {}, T("Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)"));
   if (backdrop && !paths.isEmpty())
     selectTarget(project.uids[0]);
   for (auto &p : paths)
@@ -338,7 +339,7 @@ void Editor::folderMenu(QMenu &menu, TileList *list, const QString &name, const 
   auto now = name.section("//", 0, -2), base = name.section("//", -1);
   sub->addAction(T("New folder..."), this, [this, base, rename] {
     bool ok = false;
-    auto f = askText(this, T("New Folder"), T("Folder name:"), {}, &ok).trimmed();
+    auto f = askText(front(), T("New Folder"), T("Folder name:"), {}, &ok).trimmed();
     if (ok && !f.isEmpty())
       rename(f + "//" + base);
   });

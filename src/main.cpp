@@ -64,6 +64,57 @@ public:
     return text == plain ? QString() : text;
   }
 };
+// The costume editor in its own window, and back.
+struct SelfTest {
+  // The program can end while the costumes are still in their window.
+  static bool closing(Editor &e) {
+    e.moveCostumes(true);
+    QCoreApplication::processEvents();
+    bool shown = e.artWindow && e.artWindow->isVisible();
+    e.close();
+    QCoreApplication::processEvents();
+    return shown && e.artWindow && !e.artWindow->isVisible();
+  }
+  static bool costumeWindow(Editor &e, const QString &shot) {
+    auto drawn = [&](int i) { return e.target()["costumes"].toArray()[i].toObject(); };
+    const auto before = e.target()["costumes"].toArray();
+    if (before.isEmpty())
+      return true;
+    int live = e.vm.targetFor(e.current)->costume, last = int(before.size());
+    e.addCostume(drawn(0));
+    e.costumeIndex[e.current] = 0; // left over from before
+    e.moveCostumes(true);
+    QCoreApplication::processEvents();
+    if (!e.artWindow || e.paint->window() != e.artWindow || e.tab != 0 || e.costumes->selected != last)
+      return false;
+    // Scripts switch costumes without changing what is being drawn.
+    e.vm.setCostumeIndex(*e.vm.targetFor(e.current), 0);
+    e.applyTheme();
+    QCoreApplication::processEvents();
+    if (e.paint->window() != e.artWindow || e.costumes->selected != last)
+      return false;
+    emit e.paint->edited(QByteArray(emptyDrawing), "svg", {0, 0}, 1);
+    if (drawn(0) != before[0].toObject() || assetKey(drawn(last)) == assetKey(drawn(0)) || e.costumes->selected != last)
+      return false;
+    e.undo();
+    if (assetKey(drawn(last)) != assetKey(drawn(0)) || e.costumes->selected != last)
+      return false;
+    e.artWindow->grab().save(shot + "-window.png");
+    e.setTab(1);
+    e.grab().save(shot + "-away.png");
+    e.artWindow->close();
+    QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
+    if (e.artWindow || e.paint->window() != &e || e.tab != 1)
+      return false;
+    e.grab().save(shot + "-back.png");
+    e.undo();
+    e.vm.setCostumeIndex(*e.vm.targetFor(e.current), live);
+    e.setTab(0);
+    e.vm.flush(e.project);
+    return e.target()["costumes"].toArray() == before;
+  }
+};
 static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
   e.load(args[2] == "demo" ? Project::demo() : Project::open(args[2]), "Test");
   e.show();
@@ -91,6 +142,8 @@ static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
   if (e.project.json() != changed)
     return 4;
   e.undo();
+  if (!SelfTest::costumeWindow(e, args[4]))
+    return 6;
   e.saveTo(args[3]);
   if (args[2] == "demo") {
     e.vm.greenFlag();
@@ -98,7 +151,7 @@ static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
     if (std::fabs(e.vm.targetFor(e.current)->x - 30) > 1e-9)
       return 5;
   }
-  return 0;
+  return SelfTest::closing(e) ? 0 : 7;
 }
 #ifdef Q_OS_WIN
 extern "C" __declspec(dllimport) int __stdcall GetSystemMetrics(int);
