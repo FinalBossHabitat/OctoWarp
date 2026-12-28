@@ -50,6 +50,7 @@ Every push builds a Windows version on GitHub. Download `OctoWarp-Windows` from 
 - **Languages:** English and Korean.
 - **Open from the web:** File > Open from a web address takes the address of an `.sb3` file (also GitHub, Dropbox and Google Drive pages), or the address or number of a shared Scratch project. `octowarp https://...` does the same.
 - **Versions and working together:** see below.
+- **After a crash:** a copy of unsaved work is kept every minute. When OctoWarp was not closed properly, it offers to open that copy at the next start.
 - **Projects:** sprite import and export, undo for edits, restore points, light and dark themes.
 - **Built-in extensions:** native versions of Animated Text, Clipping & Blending, Tint, Sprite VFX, JSON, Local Storage, Files, Text Loader, Asset Manager and the blocks of RNG Unlimited.
 - **Web downloads:** off by default. Turn them on in Advanced Settings; each new site is asked about first.
