@@ -183,12 +183,17 @@ struct SelfTest {
       return false;
     e.undo();
     e.undo();
-    // A picture from another program goes into a vector and a bitmap costume.
-    e.setTab(1);
-    e.addCostume(makeCostume(*e.project.assets, "empty", emptyDrawing, "svg", 0, 0));
     QImage copied(1600, 200, QImage::Format_ARGB32);
     copied.fill(Qt::blue);
     QGuiApplication::clipboard()->setImage(copied);
+    if (QGuiApplication::clipboard()->image().isNull()) { // Wayland without a keyboard and mouse has none
+      qWarning("No clipboard: pasting is not tested");
+      e.undo();
+      return json() == whole;
+    }
+    // A picture from another program goes into a vector and a bitmap costume.
+    e.setTab(1);
+    e.addCostume(makeCostume(*e.project.assets, "empty", emptyDrawing, "svg", 0, 0));
     e.paint->paste();
     c = costumes().last().toObject();
     if (c["dataFormat"] != "svg" || !e.project.assets->get(assetKey(c)).contains("<image"))
