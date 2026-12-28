@@ -66,6 +66,44 @@ public:
 };
 // The costume editor in its own window, and back.
 struct SelfTest {
+  // With the "disk" driver of SDL the microphone is a file, see test.py.
+  static bool recording(Editor &e, const QString &shot) {
+    Clip c;
+    c.data.assign(size_t(c.rate) * 3, .001f);
+    std::fill_n(c.data.begin() + c.rate, c.rate, .5f);
+    if (std::abs(withoutSilence(c)->seconds() - 1.35) > .01)
+      return false;
+    if (qEnvironmentVariable("SDL_AUDIO_DRIVER") != "disk" || !Recorder().start())
+      return true;
+    const auto before = e.target()["sounds"].toArray();
+    auto press = [&](int after, const char *name, const char *picture) {
+      QTimer::singleShot(after, &e, [=] {
+        auto w = QApplication::activeModalWidget();
+        if (!w)
+          return;
+        w->grab().save(shot + picture);
+        if (auto b = w->findChild<QPushButton *>(name))
+          b->click();
+      });
+    };
+    press(200, "record", "-record1.png");
+    press(1700, "record", "-record2.png");
+    press(2000, "primary", "-record3.png");
+    QTimer::singleShot(9000, &e, [] {
+      if (auto w = QApplication::activeModalWidget())
+        w->close();
+    });
+    e.recordNew();
+    const auto now = e.target()["sounds"].toArray();
+    if (now.size() != before.size() + 1 || e.vm.isPaused())
+      return false;
+    auto clip = decodeAudio(e.project.assets->get(assetKey(now.last().toObject())));
+    float peak = 0;
+    for (float v : clip ? clip->data : std::vector<float>())
+      peak = qMax(peak, std::fabs(v));
+    e.undo();
+    return clip && clip->seconds() > .5 && peak > .2f && e.target()["sounds"].toArray() == before;
+  }
   static bool importing(Editor &e) {
     QTemporaryDir dir;
     auto picture = [&](const QString &name, QSize size) {
@@ -207,6 +245,8 @@ static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
     return 6;
   if (!SelfTest::importing(e))
     return 8;
+  if (!SelfTest::recording(e, args[4]))
+    return 9;
   e.saveTo(args[3]);
   if (args[2] == "demo") {
     e.vm.greenFlag();

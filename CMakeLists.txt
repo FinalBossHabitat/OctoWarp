@@ -41,7 +41,7 @@ add_executable(octowarp WIN32
   src/editor/addonsdialog.cpp src/editor/assets.cpp src/editor/backpack.cpp src/editor/blockdialog.cpp
     src/editor/costumebatch.cpp src/editor/download.cpp src/editor/editor.cpp src/editor/extensionlibrary.cpp
     src/editor/fonts.cpp src/editor/git.cpp src/editor/layout.cpp
-    src/editor/projectdata.cpp src/editor/settings.cpp src/editor/sounds.cpp src/editor/tableeditor.cpp
+    src/editor/projectdata.cpp src/editor/recorder.cpp src/editor/settings.cpp src/editor/sounds.cpp src/editor/tableeditor.cpp
     src/editor/tilelist.cpp src/editor/variables.cpp)
 target_include_directories(octowarp PRIVATE src)
 # The headers of Qt take most of the time, so they are compiled only once.

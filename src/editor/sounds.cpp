@@ -20,6 +20,10 @@ SoundEditor::SoundEditor(Mixer &m, QWidget *parent) : QWidget(parent), mixer(m) 
   add->setIcon(icon("upload"));
   connect(add, &QPushButton::clicked, this, &SoundEditor::uploadWanted);
   ways->addWidget(add);
+  auto record = new QPushButton(T("Record"));
+  record->setIcon(icon("record"));
+  connect(record, &QPushButton::clicked, this, &SoundEditor::recordWanted);
+  ways->addWidget(record);
   ways->addStretch();
   outer->addWidget(empty, 1);
   content = new QWidget;

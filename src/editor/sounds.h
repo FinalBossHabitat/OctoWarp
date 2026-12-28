@@ -15,6 +15,7 @@ signals:
   void edited(ClipP clip, QString label);
   void renamed(QString name);
   void uploadWanted();
+  void recordWanted();
 
 protected:
   bool eventFilter(QObject *o, QEvent *e) override;
@@ -42,3 +43,7 @@ private:
   int voice = 0;
   QTimer ticker;
 };
+
+// Asks for a recording; null when it is not wanted. While the microphone is on,
+// quiet(true) has been called.
+ClipP recordSound(QWidget *parent, Mixer &mixer, const std::function<void(bool)> &quiet);
