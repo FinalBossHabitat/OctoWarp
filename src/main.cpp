@@ -66,6 +66,67 @@ public:
 };
 // The costume editor in its own window, and back.
 struct SelfTest {
+  static bool importing(Editor &e) {
+    QTemporaryDir dir;
+    auto picture = [&](const QString &name, QSize size) {
+      QImage img(size, QImage::Format_ARGB32);
+      img.fill(Qt::red);
+      img.save(dir.filePath(name));
+      return dir.filePath(name);
+    };
+    auto costumes = [&] { return e.target()["costumes"].toArray(); };
+    const auto before = costumes();
+    auto json = [&] { e.vm.flush(e.project); return e.project.json(); };
+    const auto whole = json();
+    int steps = e.position, n = int(before.size());
+    // Several files are one step.
+    e.importFiles({picture("a.png", {40, 20}), picture("b.png", {60, 60}), picture("c.png", {10, 10})});
+    if (costumes().size() != n + 3 || e.position != steps + 1)
+      return false;
+    e.undo();
+    if (json() != whole)
+      return false;
+    e.redo();
+    if (costumes().size() != n + 3)
+      return false;
+    // Another picture keeps the name and the place it turns around.
+    e.edit("Center", e.current, [&] {
+      auto all = costumes();
+      auto c = all[n].toObject();
+      c["rotationCenterX"] = 10;
+      all[n] = c;
+      e.target()["costumes"] = all;
+    });
+    e.replaceWith(true, n, picture("d.png", {80, 80}));
+    auto c = costumes()[n].toObject();
+    if (c["name"] != "a" || c["rotationCenterX"].toDouble() != 20 || c["rotationCenterY"].toDouble() != 40 || costumes().size() != n + 3)
+      return false;
+    e.undo();
+    e.undo();
+    // A picture from another program goes into a vector and a bitmap costume.
+    e.setTab(1);
+    e.addCostume(makeCostume(*e.project.assets, "empty", emptyDrawing, "svg", 0, 0));
+    QImage copied(1600, 200, QImage::Format_ARGB32);
+    copied.fill(Qt::blue);
+    QGuiApplication::clipboard()->setImage(copied);
+    e.paint->paste();
+    c = costumes().last().toObject();
+    if (c["dataFormat"] != "svg" || !e.project.assets->get(assetKey(c)).contains("<image"))
+      return false;
+    e.undo();
+    e.undo();
+    if (costumes().size() != n + 3)
+      return false;
+    e.paint->paste(); // c.png is shown
+    e.paint->finish();
+    c = costumes().last().toObject();
+    if (c["dataFormat"] != "png" || QImage::fromData(e.project.assets->get(assetKey(c))).width() < 900)
+      return false;
+    e.undo();
+    e.undo();
+    e.setTab(0);
+    return json() == whole;
+  }
   // The program can end while the costumes are still in their window.
   static bool closing(Editor &e) {
     e.moveCostumes(true);
@@ -144,6 +205,8 @@ static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
   e.undo();
   if (!SelfTest::costumeWindow(e, args[4]))
     return 6;
+  if (!SelfTest::importing(e))
+    return 8;
   e.saveTo(args[3]);
   if (args[2] == "demo") {
     e.vm.greenFlag();

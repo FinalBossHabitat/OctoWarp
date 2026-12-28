@@ -787,6 +787,11 @@ void PaintEditor::setCostume(const QString &n, const QByteArray &data, bool vect
   refresh();
 }
 void PaintEditor::finish() { canvas->finish(); }
+void PaintEditor::focusCanvas() { canvas->setFocus(); }
+void PaintEditor::paste() {
+  if (!content->isHidden())
+    canvas->paste();
+}
 void PaintEditor::setAway(bool on) {
   icons[windowButton] = on ? "popin" : "popout";
   windowButton->setText(on ? T("Put back") : T("Big window"));

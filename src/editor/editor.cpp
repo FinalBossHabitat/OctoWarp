@@ -240,16 +240,32 @@ void Editor::edit(const QString &label, int uid, const std::function<void()> &fn
   }
   if (c.keys.isEmpty() && c.before.uids == c.after.uids)
     return;
-  history.resize(position);
-  history << c;
-  if (history.size() > 100)
-    history.removeFirst();
-  position = int(history.size());
+  if (joining && joined) {
+    auto &all = history.last();
+    all.label = joinLabel;
+    all.after = c.after;
+    for (auto it = c.keys.begin(); it != c.keys.end(); ++it)
+      all.keys[it.key()] |= *it;
+  } else {
+    history.resize(position);
+    history << c;
+    if (history.size() > 100)
+      history.removeFirst();
+    position = int(history.size());
+    joined = joining;
+  }
   vm.sync(project, c.keys);
   if (project.indexOf(current) < 0)
     current = project.uids.last();
   markModified();
   refresh();
+}
+void Editor::together(const QString &label, const std::function<void()> &fn) {
+  joinLabel = label;
+  joining = true;
+  joined = false;
+  fn();
+  joining = false;
 }
 void Editor::apply(const Snapshot &from, const Snapshot &to, const QHash<int, QSet<QString>> &keys) {
   vm.flush(project);
@@ -671,6 +687,7 @@ void Editor::dragEnterEvent(QDragEnterEvent *e) {
     e->acceptProposedAction();
 }
 void Editor::dropEvent(QDropEvent *e) {
+  QStringList files;
   for (auto &u : e->mimeData()->urls()) {
     auto path = u.toLocalFile();
     if (path.endsWith(".sb3", Qt::CaseInsensitive)) {
@@ -679,6 +696,7 @@ void Editor::dropEvent(QDropEvent *e) {
       return;
     }
     if (!path.isEmpty())
-      importFile(path);
+      files << path;
   }
+  importFiles(files);
 }

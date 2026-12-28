@@ -3,6 +3,14 @@
 #include <QBuffer>
 #include <cmath>
 
+static const Korean texts{
+    {"Add files", "파일 추가"},
+    {"Replace with a file", "파일로 바꾸기"},
+    {"replace with a file", "파일로 바꾸기"},
+    {"Replace costume", "모양 바꾸기"},
+    {"Replace sound", "소리 바꾸기"},
+};
+
 // ---------------------------------------------------------------- targets
 
 void Editor::addSprite(Obj t) {
@@ -147,68 +155,137 @@ static QImage readPicture(const QByteArray &data, bool *turned = nullptr) {
   return r.read();
 }
 static const char *pictureFiles = "Images (*.svg *.png *.jpg *.jpeg *.webp *.bmp *.gif)";
+static const char *soundFiles = "Sounds (*.wav *.mp3 *.ogg *.flac)";
+static bool isCostume(const Obj &asset) { return asset.contains("rotationCenterX"); }
+static QByteArray readFile(const QString &path) {
+  QFile f(path);
+  if (!f.open(QIODevice::ReadOnly))
+    throw f.errorString();
+  if (f.size() > 256 * 1024 * 1024)
+    throw QString(T("The file is too large."));
+  return f.readAll();
+}
 void Editor::uploadSprite() {
-  for (auto &p : QFileDialog::getOpenFileNames(this, T("Upload Sprite"), {}, T("Sprites and images (*.sprite3 *.svg *.png *.jpg *.jpeg *.bmp *.gif)"))) {
-    if (p.endsWith(".sprite3", Qt::CaseInsensitive)) {
-      importFile(p);
-      continue;
+  auto paths = QFileDialog::getOpenFileNames(this, T("Upload Sprite"), {}, T("Sprites and images (*.sprite3 *.svg *.png *.jpg *.jpeg *.bmp *.gif)"));
+  together(T("Add files"), [&] {
+    for (auto &p : paths) {
+      if (p.endsWith(".sprite3", Qt::CaseInsensitive)) {
+        importFile(p);
+        continue;
+      }
+      try {
+        auto t = makeTarget(false, QFileInfo(p).completeBaseName());
+        t["costumes"] = Arr{readAsset(p)};
+        addSprite(t);
+      } catch (QString error) {
+        warn(T("Could not add %1").arg(QFileInfo(p).fileName()), error);
+      }
     }
-    int n = int(project.targets.size());
-    auto t = makeTarget(false, QFileInfo(p).completeBaseName());
-    addSprite(t);
-    if (!importFile(p) && project.targets.size() > n)
-      undo();
-  }
+  });
 }
 void Editor::uploadCostume(bool backdrop) {
   auto paths = QFileDialog::getOpenFileNames(front(), backdrop ? T("Upload Backdrop") : T("Upload Costume"), {}, T(pictureFiles));
   if (backdrop && !paths.isEmpty())
     selectTarget(project.uids[0]);
-  for (auto &p : paths)
-    importFile(p);
+  importFiles(paths);
 }
 void Editor::uploadSound() {
-  for (auto &p : QFileDialog::getOpenFileNames(this, T("Upload Sound"), {}, T("Sounds (*.wav *.mp3 *.ogg *.flac)")))
-    importFile(p);
+  importFiles(QFileDialog::getOpenFileNames(this, T("Upload Sound"), {}, T(soundFiles)));
+}
+void Editor::importFiles(const QStringList &paths) {
+  together(T("Add files"), [&] {
+    for (auto &p : paths)
+      importFile(p);
+  });
 }
 bool Editor::importFile(const QString &path) {
-  QFile f(path);
-  auto base = QFileInfo(path).completeBaseName();
-  auto ext = QFileInfo(path).suffix().toLower();
   try {
-    if (!f.open(QIODevice::ReadOnly))
-      throw f.errorString();
-    if (f.size() > 256 * 1024 * 1024)
-      throw QString(T("The file is too large."));
-    auto data = f.readAll();
-    if (ext == "sprite3")
-      addSprite(project.importSprite(data));
-    else if (ext == "svg") {
-      if (!QSvgRenderer(readySvg(data)).isValid())
-        throw QString(T("This is not a valid SVG image."));
-      addCostume(makeCostume(*project.assets, base, data, "svg"));
-    } else if (QStringList{"png", "jpg", "jpeg", "bmp", "gif", "webp"}.contains(ext)) {
-      auto img = readPicture(data);
-      if (img.isNull())
-        throw QString(T("This image could not be read."));
-      // Bitmaps are stored at two pixels per unit and fit the stage.
-      QSize most(vm.opt.width * 2, vm.opt.height * 2);
-      if (img.width() > most.width() || img.height() > most.height())
-        img = img.scaled(most, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-      addCostume(makeCostume(*project.assets, base, pngOf(img), "png", -1, -1, 2));
-    } else if (QStringList{"wav", "mp3", "ogg", "flac"}.contains(ext)) {
-      auto clip = decodeAudio(data);
-      if (!clip)
-        throw QString(T("This sound could not be read."));
-      // Scratch reads WAV and MP3 only.
-      bool keep = ext == "wav" || ext == "mp3";
-      addSound(keep ? makeSound(*project.assets, base, data, ext, clip->rate, int(clip->frames())) : soundOf(base, *clip));
-    } else
-      throw QString(T("This kind of file is not supported."));
+    if (path.endsWith(".sprite3", Qt::CaseInsensitive)) {
+      addSprite(project.importSprite(readFile(path)));
+      return true;
+    }
+    auto made = readAsset(path);
+    isCostume(made) ? addCostume(made) : addSound(made);
     return true;
   } catch (QString error) {
     warn(T("Could not add %1").arg(QFileInfo(path).fileName()), error);
     return false;
+  }
+}
+Obj Editor::readAsset(const QString &path) {
+  auto base = QFileInfo(path).completeBaseName();
+  auto ext = QFileInfo(path).suffix().toLower();
+  auto data = readFile(path);
+  if (ext == "svg") {
+    if (!QSvgRenderer(readySvg(data)).isValid())
+      throw QString(T("This is not a valid SVG image."));
+    return makeCostume(*project.assets, base, data, "svg");
+  }
+  if (QStringList{"png", "jpg", "jpeg", "bmp", "gif", "webp"}.contains(ext)) {
+    auto img = readPicture(data);
+    if (img.isNull())
+      throw QString(T("This image could not be read."));
+    // Bitmaps are stored at two pixels per unit and fit the stage.
+    QSize most(vm.opt.width * 2, vm.opt.height * 2);
+    if (img.width() > most.width() || img.height() > most.height())
+      img = img.scaled(most, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    return makeCostume(*project.assets, base, pngOf(img), "png", -1, -1, 2);
+  }
+  if (QStringList{"wav", "mp3", "ogg", "flac"}.contains(ext)) {
+    auto clip = decodeAudio(data);
+    if (!clip)
+      throw QString(T("This sound could not be read."));
+    // Scratch reads WAV and MP3 only.
+    bool keep = ext == "wav" || ext == "mp3";
+    return keep ? makeSound(*project.assets, base, data, ext, clip->rate, int(clip->frames())) : soundOf(base, *clip);
+  }
+  throw QString(T("This kind of file is not supported."));
+}
+void Editor::replaceAsset(bool art, int i) {
+  auto path = QFileDialog::getOpenFileName(front(), T("Replace with a file"), {}, art ? T(pictureFiles) : T(soundFiles));
+  if (!path.isEmpty())
+    replaceWith(art, i, path);
+}
+// Another picture or sound under the same name, so that scripts still find it.
+void Editor::replaceWith(bool art, int i, const QString &path) {
+  if (art)
+    paint->finish();
+  try {
+    auto made = readAsset(path);
+    if (isCostume(made) != art)
+      throw QString(T("This kind of file is not supported."));
+    const char *key = art ? "costumes" : "sounds";
+    auto old = target()[QLatin1String(key)].toArray().at(i).toObject();
+    if (old.isEmpty())
+      return;
+    made["name"] = old["name"];
+    if (art) {
+      // The sprite keeps turning around the same part of the picture.
+      auto was = pictureBox(old), now = pictureBox(made);
+      if (was.width() > 4 && was.height() > 4) {
+        auto off = QPointF(old["rotationCenterX"].toDouble(), old["rotationCenterY"].toDouble()) - was.center();
+        made["rotationCenterX"] = made["rotationCenterX"].toDouble() + off.x() / was.width() * now.width();
+        made["rotationCenterY"] = made["rotationCenterY"].toDouble() + off.y() / was.height() * now.height();
+      }
+      paintSignature.clear(); // nothing stays selected, and the view fits
+    }
+    edit(art ? T("Replace costume") : T("Replace sound"), current, [&] {
+      auto list = target()[QLatin1String(key)].toArray();
+      if (i < list.size())
+        list[i] = made;
+      target()[QLatin1String(key)] = list;
+    });
+  } catch (QString error) {
+    warn(T("Could not add %1").arg(QFileInfo(path).fileName()), error);
+  }
+}
+// In the units of the rotation center.
+QRectF Editor::pictureBox(const Obj &costume) {
+  try {
+    auto data = project.assets->get(assetKey(costume));
+    return costume["dataFormat"] == "svg" ? svgBox(data, QSvgRenderer(readySvg(data))) : QRectF(QPointF(), QSizeF(QImage::fromData(data).size()));
+  } catch (const QString &) {
+    return {}; // the file is missing
   }
 }
 void Editor::paintNew(bool backdrop) {
@@ -229,8 +306,10 @@ void Editor::uploadHd(bool backdrop) {
   auto paths = QFileDialog::getOpenFileNames(front(), T("HD Upload"), {}, T("Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)"));
   if (backdrop && !paths.isEmpty())
     selectTarget(project.uids[0]);
-  for (auto &p : paths)
-    addPicture(p);
+  together(T("Add files"), [&] {
+    for (auto &p : paths)
+      addPicture(p);
+  });
 }
 // Keeps every pixel of the file by placing it in a vector costume.
 void Editor::addPicture(const QString &path) {

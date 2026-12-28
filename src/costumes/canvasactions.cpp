@@ -238,8 +238,7 @@ void PaintCanvas::copy() {
   if (!vector) {
     clipImage = floating.isNull() ? image : floating;
     clipItems.clear();
-    if (addonOn("bitmap-copy"))
-      QGuiApplication::clipboard()->setImage(clipImage);
+    shareClip(addonOn("bitmap-copy"));
     return;
   }
   auto list = QList<int>(selected.begin(), selected.end());
@@ -260,8 +259,46 @@ void PaintCanvas::copy() {
   p.scale(res, res);
   p.translate(-b.topLeft());
   part.paint(p);
+  shareClip(false);
+}
+// Whichever was copied last is pasted, here or in another program.
+static const char *clipMark = "application/x-octowarp-costume";
+static QByteArray clipId;
+void PaintCanvas::shareClip(bool picture) {
+  auto mime = new QMimeData;
+  clipId = QUuid::createUuid().toByteArray();
+  mime->setData(clipMark, clipId);
+  if (picture)
+    mime->setImageData(clipImage);
+  QGuiApplication::clipboard()->setMimeData(mime);
+}
+bool PaintCanvas::takeClip() {
+  auto mime = QGuiApplication::clipboard()->mimeData();
+  if (!mime || (!clipId.isEmpty() && mime->data(clipMark) == clipId))
+    return true;
+  QStringList files;
+  for (auto &u : mime->urls())
+    if (u.isLocalFile())
+      files << u.toLocalFile();
+  if (!files.isEmpty()) {
+    emit ui->filesPasted(files);
+    return false;
+  }
+  auto img = mime->hasImage() ? qvariant_cast<QImage>(mime->imageData()) : QImage();
+  if (img.isNull())
+    return true;
+  // As large as an uploaded picture would be.
+  auto most = page * int(res);
+  if (img.width() > most.width() || img.height() > most.height())
+    img = img.scaled(most, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+  clipImage = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+  clipImage.setDevicePixelRatio(1);
+  clipItems.clear();
+  return true;
 }
 void PaintCanvas::paste() {
+  if (!converting && !takeClip())
+    return;
   if (vector) {
     auto items = clipItems;
     if (items.isEmpty() && !clipImage.isNull()) {
