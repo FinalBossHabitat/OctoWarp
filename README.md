@@ -90,3 +90,7 @@ QT_QPA_PLATFORM=offscreen build/octowarp --run project.sb3 300
 ```
 
 `--run` presses the green flag, runs up to the given number of frames and prints every variable, list and table. The benchmark opens a generated project with 101 targets and 64 MiB of unused data, and compares that with reading every file in the archive.
+
+## License
+
+[MIT](LICENSE). The libraries in the downloads, such as Qt, keep their own licenses.
