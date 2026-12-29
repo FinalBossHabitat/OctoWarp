@@ -2,6 +2,7 @@
 #include "base/addons.h"
 #include <cmath>
 
+static const Korean texts{{"Nothing found", "찾은 것이 없습니다"}};
 static constexpr int gap = 8;
 // Scroll areas paint their contents with the palette's background otherwise.
 void fillArea(QScrollArea *area, QWidget *w) {
@@ -91,10 +92,31 @@ void TileList::setFilter(const QString &words) {
   filter = words.trimmed();
   arrange();
 }
+QLineEdit *TileList::addSearch() {
+  search = new QLineEdit;
+  search->setObjectName("find");
+  search->setClearButtonEnabled(true);
+  connect(search, &QLineEdit::textChanged, this, &TileList::setFilter);
+  makePiece(search, "search-sprites");
+  return search;
+}
+void TileList::setSearchName(const QString &name) {
+  search->setPlaceholderText(name);
+  search->setAccessibleName(name);
+}
+void TileList::showSearch() {
+  // A few tiles are found at a glance.
+  if (search)
+    search->setVisible(pieceShown("search-sprites") && (arranging() || tiles.size() >= 8 || !filter.isEmpty()));
+}
 void TileList::setTiles(const QVector<Tile> &t, int s) {
+  bool more = t.size() > tiles.size();
   tiles = t;
   selected = s;
+  if (more && search && !filter.isEmpty())
+    search->clear(); // what is new should be seen
   arrange();
+  showSearch();
 }
 void TileList::resizeEvent(QResizeEvent *) { setMinimumHeight(heightForWidth(width())); }
 void TileList::paintEvent(QPaintEvent *e) {
@@ -174,6 +196,11 @@ void TileList::paintEvent(QPaintEvent *e) {
     p.drawText(QRectF(r.left() + 4, r.bottom() - 18, r.width() - 8, 14), Qt::AlignCenter,
                (open.contains(c.folder) ? "▾ " : "▸ ") + QString::number(c.count));
   }
+  if (cells.isEmpty() && !filter.isEmpty()) {
+    p.setPen(t.text);
+    p.setFont(blockFont(10));
+    p.drawText(QRect(4, 16, width() - 8, 40), Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, T("Nothing found"));
+  }
   if (canRemove && selected >= 0 && selected < tiles.size() && !dragging && where[selected] >= 0) {
     auto b = QRectF(bin(selected));
     p.setPen(Qt::NoPen);
@@ -237,6 +264,8 @@ void TileList::mouseReleaseEvent(QMouseEvent *e) {
     emit folderWanted(from, f);
     return;
   }
+  if (!filter.isEmpty()) // the tiles in between are not to be seen
+    return;
   int to = tileAt(e->pos());
   if (to < 0)
     to = int(tiles.size()) - 1;
@@ -256,7 +285,7 @@ void TileList::leaveEvent(QEvent *) {
   update();
 }
 void TileList::keyPressEvent(QKeyEvent *e) {
-  if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && canRemove && selected >= 0)
+  if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && canRemove && where.value(selected, -1) >= 0) // not one that cannot be seen
     emit removeWanted(selected);
   else
     QWidget::keyPressEvent(e);

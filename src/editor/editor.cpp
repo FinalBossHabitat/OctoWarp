@@ -478,6 +478,7 @@ void Editor::refreshAssets() {
     }
     costumes->canRemove = list.size() > 1;
     costumes->setTiles(t, i);
+    costumes->setSearchName(back ? T("Search backdrops") : T("Search costumes"));
     if (i < 0) {
       paint->clearCostume();
       paintSignature.clear();
@@ -541,8 +542,6 @@ void Editor::refreshSprites() {
     tiles << TileList::Tile{project.targets[i]["name"].toString(), {}, art(std::as_const(project.targets)[i], {60, 42})};
   int at = project.indexOf(current);
   sprites->setTiles(tiles, at - 1);
-  // A few sprites are found at a glance.
-  spriteFilter->setVisible(pieceShown("search-sprites") && (::arranging() || tiles.size() >= 8 || !spriteFilter->text().isEmpty()));
   auto back = art(std::as_const(project.targets)[0], {56, 42});
   stageTile->setTiles({{T("Stage"), {}, back}}, at == 0 ? 0 : -1);
   backdropCount->setText(QString::number(project.targets[0]["costumes"].toArray().size()));
@@ -663,6 +662,8 @@ void Editor::selectTarget(int uid) {
   paint->finish(); // while the drawing still belongs to the selected sprite
   vm.flush(project);
   current = uid;
+  for (auto list : {costumes, sounds})
+    list->search->clear();
   costumeIndex.remove(uid);
   refresh();
 }

@@ -721,16 +721,52 @@ struct SelfTest {
         QCoreApplication::processEvents();
     };
     // The search comes with the eighth sprite.
-    bool ok = !e.spriteFilter->isVisible();
+    bool ok = !e.sprites->search->isVisible();
     while (e.project.targets.size() < 9)
       e.duplicateTarget(1);
     settle();
-    ok = ok && check(e.spriteFilter->isVisible());
+    ok = ok && check(e.sprites->search->isVisible());
     e.grab().save(shot + "-manysprites.png");
     while (e.position > steps)
       e.undo();
     settle();
-    ok = ok && check(!e.spriteFilter->isVisible());
+    ok = ok && check(!e.sprites->search->isVisible());
+    // The same above costumes and sounds.
+    for (auto [kind, tab, list] : {std::tuple{"costumes", 1, e.costumes}, {"sounds", 2, e.sounds}}) {
+      e.setTab(tab);
+      settle();
+      ok = ok && check(!list->search->isVisible());
+      e.edit("Search test", e.current, [&, kind = kind] {
+        auto all = e.target()[kind].toArray();
+        auto one = all.isEmpty() ? Obj{{"name", "pop"}, {"assetId", "0"}, {"dataFormat", "wav"}, {"rate", 8000}, {"sampleCount", 8000}} : all[0].toObject();
+        while (all.size() < 9) {
+          one["name"] = QString("walk%1").arg(all.size());
+          all << one;
+        }
+        e.target()[kind] = all;
+      });
+      e.refresh();
+      settle();
+      ok = ok && check(list->search->isVisible() && list->tiles.size() == 9);
+      list->search->setText("WALK8");
+      settle();
+      ok = ok && check(list->tileAt({list->width() / 2, 40}) == 8);
+      e.grab().save(shot + "-search" + kind + ".png");
+      // A tile that cannot be seen is not deleted.
+      QKeyEvent press(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+      QCoreApplication::sendEvent(list, &press);
+      ok = ok && check(list->tiles.size() == 9 && list->selected != 8);
+      list->search->setText("no such name");
+      settle();
+      e.grab().save(shot + "-searchnone.png");
+      list->search->clear();
+      while (e.position > steps)
+        e.undo();
+      settle();
+      ok = ok && check(!list->search->isVisible());
+    }
+    e.setTab(0);
+    settle();
     // The volume comes while the mouse is on the speaker.
     ok = ok && check(e.muteButton->isVisible() && !e.volumeSlider->isVisible());
     QEnterEvent enter(QPointF(5, 5), QPointF(5, 5), e.muteButton->mapToGlobal(QPointF(5, 5)));
@@ -741,13 +777,13 @@ struct SelfTest {
     QCoreApplication::sendEvent(e.muteButton, &leave);
     e.leaveVolume(); // which happens a moment later
     ok = ok && check(!e.volumeSlider->isVisible() && !e.padButton->isVisible());
-    e.spriteFilter->setText("no sprite is called this");
+    e.sprites->search->setText("no sprite is called this");
     ok = ok && check(e.sprites->tileAt({20, 20}) < 0);
-    e.spriteFilter->setText(e.sprites->tiles[0].name.left(3).toUpper());
+    e.sprites->search->setText(e.sprites->tiles[0].name.left(3).toUpper());
     ok = ok && check(e.sprites->tileAt({20, 20}) == 0);
     settle();
     e.grab().save(shot + "-search.png");
-    e.spriteFilter->clear();
+    e.sprites->search->clear();
     auto key = [&](QWidget *w, int k, Qt::KeyboardModifiers with = {}) {
       QKeyEvent press(QEvent::KeyPress, k, with);
       QCoreApplication::sendEvent(w, &press);

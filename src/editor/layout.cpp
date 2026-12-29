@@ -7,6 +7,9 @@ static const Korean texts{
     {"Show the window", "창 보기"},
     {"Put back here", "여기로 되돌리기"},
     {"Search sprites", "스프라이트 찾기"},
+    {"Search costumes", "모양 찾기"},
+    {"Search backdrops", "배경 찾기"},
+    {"Search sounds", "소리 찾기"},
     {"Choose what is shown, and where", "보일 것과 놓을 자리를 화면에서 직접 고릅니다"},
 };
 // Wayland does not tell where windows are, so a point cannot be found in another one.
@@ -394,6 +397,11 @@ AddButton *Editor::addAssetPage(TileList *&list, const QString &ic, QWidget *edi
   auto scroll = new QScrollArea;
   scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   list = new TileList({96, 96});
+  auto searchRow = new QHBoxLayout;
+  searchRow->setContentsMargins(8, 4, 8, 4);
+  searchRow->addWidget(list->addSearch());
+  list->setSearchName(editor == paint ? T("Search costumes") : T("Search sounds"));
+  v->addLayout(searchRow);
   fillArea(scroll, list);
   v->addWidget(scroll, 1);
   auto foot = new QWidget;
@@ -930,20 +938,14 @@ QWidget *Editor::buildSpritePanel() {
   v->setContentsMargins(1, 1, 1, 1);
   v->setSpacing(0);
   v->addWidget(buildInfo());
-  spriteFilter = new QLineEdit;
-  spriteFilter->setObjectName("find");
-  spriteFilter->setPlaceholderText(T("Search sprites"));
-  spriteFilter->setAccessibleName(T("Search sprites"));
-  spriteFilter->setClearButtonEnabled(true);
-  connect(spriteFilter, &QLineEdit::textChanged, this, [this](const QString &s) { sprites->setFilter(s); });
+  sprites = new TileList({70, 64});
   auto searchRow = new QHBoxLayout;
   searchRow->setContentsMargins(8, 6, 8, 0);
-  searchRow->addWidget(spriteFilter);
+  searchRow->addWidget(sprites->addSearch());
+  sprites->setSearchName(T("Search sprites"));
   v->addLayout(searchRow);
-  makePiece(spriteFilter, "search-sprites");
   auto area = new QScrollArea;
   area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  sprites = new TileList({70, 64});
   fillArea(area, sprites);
   v->addWidget(area, 1);
   auto addOne = new AddButton("sprite", box);

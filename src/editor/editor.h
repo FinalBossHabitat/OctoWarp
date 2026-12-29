@@ -268,7 +268,7 @@ private:
 
   // Rebuilt with the theme
   QWidget *left = nullptr, *right = nullptr, *menubar = nullptr, *pane = nullptr, *controls = nullptr, *divider = nullptr;
-  QLineEdit *title = nullptr, *findBox = nullptr, *spriteFilter = nullptr;
+  QLineEdit *title = nullptr, *findBox = nullptr;
   QPushButton *videoButton = nullptr, *padButton = nullptr;
   QPushButton *tabs[4] = {};
   QTreeWidget *variables = nullptr;

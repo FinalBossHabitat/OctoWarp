@@ -19,6 +19,10 @@ public:
   bool folders = false; // names such as "group//item" form folders
   QStringList folderNames() const;
   void setFilter(const QString &words); // shows only the tiles with this in their name
+  // A field for that, which comes when there are many tiles. Its place is up to the caller.
+  QLineEdit *addSearch();
+  void setSearchName(const QString &name);
+  QLineEdit *search = nullptr;
   QVector<Tile> tiles;
   int selected = -1;
   bool canRemove = true, canMove = true, glow = false;
@@ -55,6 +59,7 @@ private:
     int count = 0;
   };
   void arrange();
+  void showSearch();
   QRect cellRect(int cell) const;
   QRect rectOf(int i) const;
   QVector<Cell> cells;

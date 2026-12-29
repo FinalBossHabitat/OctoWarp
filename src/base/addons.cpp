@@ -54,7 +54,7 @@ const QVector<AddonInfo> &addonList() {
       {"paint-skew", "Skewing", "Hold Ctrl and drag an edge handle to skew the selection.", {}},
       {"bitmap-copy", "Copy images", "Copied bitmap selections can be pasted in other programs.", {}},
       {"disable-paste-offset", "Paste in place", "Pastes shapes exactly where they were copied.", {}},
-      {"search-sprites", "Search sprites", "Adds a search field above the sprites when there are 8 or more.", {}},
+      {"search-sprites", "Search lists", "Adds a search field above the sprites, costumes, backdrops and sounds when there are 8 or more.", {}},
       {"remove-sprite-confirm", "Ask before deleting sprites", "Asks whether a sprite should really be deleted.", {}},
       {"2d-color-picker", "Color square", "Pick a color on a square instead of with two sliders. Hold Shift to change only one of the two values.", {}},
       {"editor-number-arrow-keys", "Change numbers with the arrow keys", "Press the up or down key in a field with a number.", {{"regular", "Arrow key", "none=Nothing|hundredth=0.01|tenth=0.1|one=1|ten=10"}, {"shift", "With Shift", "none=Nothing|hundredth=0.01|tenth=0.1|one=1|ten=10"}, {"alt", "With Alt", "none=Nothing|hundredth=0.01|tenth=0.1|one=1|ten=10"}}},
@@ -67,8 +67,8 @@ const QVector<AddonInfo> &addonList() {
   return list;
 }
 static const Korean texts{
-    {"Search sprites", "스프라이트 찾기"},
-    {"Adds a search field above the sprites when there are 8 or more.", "스프라이트가 8개 이상이면 목록 위에 검색창을 추가합니다."},
+    {"Search lists", "목록에서 찾기"},
+    {"Adds a search field above the sprites, costumes, backdrops and sounds when there are 8 or more.", "스프라이트, 모양, 배경, 소리가 8개 이상이면 목록 위에 검색창을 추가합니다."},
     {"Ask before deleting sprites", "스프라이트를 삭제하기 전에 묻기"},
     {"Asks whether a sprite should really be deleted.", "스프라이트를 정말 삭제할지 물어봅니다."},
     {"Color square", "사각형에서 색 고르기"},

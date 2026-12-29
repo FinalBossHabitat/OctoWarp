@@ -46,6 +46,7 @@ Every push builds a Windows version on GitHub. Download `OctoWarp-Windows` from 
 - **Layers:** a tree of the groups and shapes of a vector costume. Select, rename, hide, and drag to reorder or regroup.
 - **Stage:** drawn by the graphics card, with a fallback to the processor. The full screen button fills the window with it. Addons show the frames per second, the mouse position and the number of clones beside the stop button, in the colors of TurboWarp. Drag the divider next to it to change its size; double-click it for the real size.
 - **Videos:** the camera button in the menu bar films the stage with its sound, and saves a WebM file.
+- **Search:** a field above the sprites, costumes, backdrops and sounds, when there are 8 or more.
 - **Gamepad:** play with a controller. Its buttons press the keys that the project uses, and the gamepad button in the menu bar, which is there while one is connected, changes them. The choice is saved in the project the way TurboWarp does it.
 - **Pictures of blocks:** right-click a script, or the script area for all of them, to save a PNG.
 - **Settings > Size, scrolling and graphics:** size of the interface (fits the screen at first), scrolling speed, graphics card, smooth edges, sharp pen lines, soft bitmaps and smoother movement.
