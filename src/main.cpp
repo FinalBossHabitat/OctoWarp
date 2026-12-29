@@ -1259,6 +1259,8 @@ int main(int argc, char **argv) {
     if (mode == "--test-recovery" && argc == 3)
       return SelfTest::recovery(args[2]);
     if (mode == "--test" && argc == 5) {
+      if (!qEnvironmentVariableIsSet("SDL_AUDIO_DRIVER"))
+        qputenv("SDL_AUDIO_DRIVER", "dummy"); // nobody wants to hear the tests
       Editor e(true);
       return selfTest(e, args, app);
     }
