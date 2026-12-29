@@ -39,6 +39,9 @@ public:
   void setMaster(double gain);
   void mix(float *out, int frames);
   bool active();
+  // Keeps what is played for a video, as loud as the project made it.
+  void listen(bool on);
+  std::vector<float> heard(); // stereo, since the last call
 
 private:
   struct Voice {
@@ -61,6 +64,8 @@ private:
   SDL_AudioStream *stream = nullptr;
   bool tried = false, paused = false;
   double master = 1;
+  bool listening = false;
+  std::vector<float> tap;
   int next = 1;
 };
 

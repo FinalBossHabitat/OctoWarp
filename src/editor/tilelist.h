@@ -18,6 +18,7 @@ public:
   QString folderAt(QPoint p) const;
   bool folders = false; // names such as "group//item" form folders
   QStringList folderNames() const;
+  void setFilter(const QString &words); // shows only the tiles with this in their name
   QVector<Tile> tiles;
   int selected = -1;
   bool canRemove = true, canMove = true, glow = false;
@@ -59,6 +60,7 @@ private:
   QVector<Cell> cells;
   QVector<int> where; // cell of each tile, -1 inside a closed folder
   QSet<QString> open;
+  QString filter;
   QString pressedFolder;
   QRect bin(int i) const;
   QSize tile;

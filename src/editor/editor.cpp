@@ -4,6 +4,7 @@
 #include "base/addons.h"
 #include <QBuffer>
 #include <QLockFile>
+#include <QTemporaryFile>
 #include <cmath>
 
 // ---------------------------------------------------------------- setup
@@ -124,6 +125,7 @@ void Editor::load(Project p, const QString &name) {
   costumeIndex.clear();
   paintSignature.clear();
   soundSignature.clear();
+  padDirty = true;
   readConfig();
   loadProjectExtensions();
   vm.load(project);
@@ -220,6 +222,7 @@ bool Editor::discard() {
 }
 void Editor::markModified(bool on) {
   modified = on;
+  padDirty = true;
   if (on)
     recoveryDue = true;
   else
@@ -538,6 +541,8 @@ void Editor::refreshSprites() {
     tiles << TileList::Tile{project.targets[i]["name"].toString(), {}, art(std::as_const(project.targets)[i], {60, 42})};
   int at = project.indexOf(current);
   sprites->setTiles(tiles, at - 1);
+  // A few sprites are found at a glance.
+  spriteFilter->setVisible(pieceShown("search-sprites") && (::arranging() || tiles.size() >= 8 || !spriteFilter->text().isEmpty()));
   auto back = art(std::as_const(project.targets)[0], {56, 42});
   stageTile->setTiles({{T("Stage"), {}, back}}, at == 0 ? 0 : -1);
   backdropCount->setText(QString::number(project.targets[0]["costumes"].toArray().size()));
@@ -578,6 +583,7 @@ void Editor::refreshButtons() {
 }
 void Editor::tick() {
   bool was = flag->property("running").toBool();
+  playWithPad();
   vm.step();
   sinceStep.start();
   bool flowing = vm.opt.interpolate || smoothMotion;
@@ -589,14 +595,20 @@ void Editor::tick() {
   }
   if (vm.drawing() || vm.isPaused())
     stage->refresh();
+  if (vm.drawing() || vm.isPaused())
+    film();
   bool now = vm.busy();
   if (was != now) {
     flag->setProperty("running", now);
     flag->setStyleSheet(now ? "QPushButton{background:rgba(76,191,86,0.3);border-radius:4px;}" : "");
     stopButton->setGraphicsEffect(nullptr);
   }
-  if (auto t = vm.targetFor(current))
+  if (auto t = vm.targetFor(current)) {
     workspace->setGlow(vm.glowing(t->sprite.get()));
+    bool outlined = addonOn("editor-stepping");
+    workspace->setRunning(outlined ? vm.running(t->sprite.get()) : QSet<QString>(),
+                          outlined ? QColor(addonValue("editor-stepping", "highlight-color").toString("#0000ff")) : QColor());
+  }
   pictures += vm.drawing();
   if (!sinceCount.isValid())
     sinceCount.start();
@@ -618,21 +630,31 @@ void Editor::tick() {
 }
 // Tells how much room the numbers need, whatever they are at the moment.
 int Editor::refreshStats() {
-  auto clones = addonValue("clones", "showicononly").toBool() ? QString("⧉ %1") : T("Clones: %1");
-  auto place = [](int x, int y) { return QString("x %1 y %2").arg(x).arg(y); };
-  const std::array<QString, 3> now = {QString("FPS %1").arg(picturesPerSecond), clones.arg(vm.cloneCount()), place(qRound(vm.mouseX), qRound(vm.mouseY))},
-                               most = {QString("FPS 000"), clones.arg(300), place(-vm.opt.width / 2, -vm.opt.height / 2)};
-  const char *ids[] = {"fps", "clones", "mouse-pos"};
+  auto clones = addonValue("clones", "showicononly").toBool() ? QString("%1") : T("Clones: %1");
+  auto place = [](int x, int y) { return QString("%1, %2").arg(x).arg(y); };
+  const int count = vm.cloneCount();
+  const std::array<QString, 3> now = {QString("%1 FPS").arg(picturesPerSecond), place(qRound(vm.mouseX), qRound(vm.mouseY)), clones.arg(count)},
+                               most = {QString("000 FPS"), place(-vm.opt.width / 2, -vm.opt.height / 2), clones.arg(qMax(300, count))};
+  const char *ids[] = {"fps", "mouse-pos", "clones"};
+  // Red when no more clones can be made.
+  const bool full = count >= 300 && !vm.opt.infiniteClones;
+  if (auto was = cloneIcon->property("full"); !was.isValid() || was.toBool() != full) {
+    cloneIcon->setProperty("full", full);
+    cloneIcon->setPixmap(icon(full ? "clonesfull" : "clones", {}, 16).pixmap(QSize(16, 16), devicePixelRatioF()));
+    stats[2]->setStyleSheet(QString("font-size:11px;font-weight:bold;padding-left:20px;color:") + (full ? "#ff6680;" : "#a065ff;"));
+  }
   int wide = 0;
   for (size_t i = 0; i < 3; ++i) {
     stats[i]->setText(now[i]);
     stats[i]->ensurePolished();
-    int w = stats[i]->fontMetrics().horizontalAdvance(most[i]) + 2;
+    int w = stats[i]->fontMetrics().horizontalAdvance(most[i]) + (i == 2 ? 22 : 2);
     stats[i]->setMinimumWidth(w); // so that the others stay in place
-    stats[i]->setVisible(pieceShown(ids[i]));
+    // Without clones there is nothing to tell, but their room is kept.
+    stats[i]->setVisible(pieceShown(ids[i]) && (i != 2 || count || ::arranging()));
     if (pieceShown(ids[i]))
       wide += w + 6;
   }
+  cloneIcon->move(0, (stats[2]->height() - 16) / 2);
   return wide;
 }
 void Editor::selectTarget(int uid) {
@@ -674,6 +696,13 @@ bool Editor::eventFilter(QObject *o, QEvent *e) {
       dragEnterEvent(static_cast<QDragEnterEvent *>(e));
     else if (e->type() == QEvent::Drop)
       dropEvent(static_cast<QDropEvent *>(e));
+  }
+  if (o == muteButton || o == volumeSlider) {
+    if (e->type() == QEvent::Enter) {
+      volumeNear = true;
+      refreshVolume();
+    } else if (e->type() == QEvent::Leave)
+      QTimer::singleShot(400, this, &Editor::leaveVolume); // time to get from one to the other
   }
   if (o == divider && !fullscreen) {
     if (e->type() == QEvent::MouseButtonPress) {
@@ -717,6 +746,8 @@ bool Editor::eventFilter(QObject *o, QEvent *e) {
   return QMainWindow::eventFilter(o, e);
 }
 void Editor::closeEvent(QCloseEvent *e) {
+  if (video && !headless)
+    keepVideo();
   if (!discard()) {
     e->ignore();
     return;

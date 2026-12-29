@@ -1,6 +1,7 @@
 #include "ui/ui.h"
 #include "base/addons.h"
 #include "ui/okhsl.h"
+#include <cmath>
 
 static void checkers(QPainter &p, const QRectF &r) {
   QPixmap tile(10, 10);
@@ -96,6 +97,7 @@ ColorPicker::ColorPicker(QWidget *parent) : QFrame(parent, Qt::Popup) {
       system = i;
       QSettings("OctoWarp", "OctoWarp").setValue("colorSystem", i);
       take(c);
+      arrange();
       update();
     });
   }
@@ -200,7 +202,7 @@ void ColorPicker::arrange() {
   for (int i = 0; i < 4; ++i) {
     kinds[size_t(i)]->setVisible(pairs);
     kinds[size_t(i)]->setChecked(i == kind);
-    fields[size_t(i)]->move(212, h + 44 + i * 46);
+    fields[size_t(i)]->move(212, flat() && (i == 1 || i == 2) ? rowTop(1) + 20 + (i - 1) * 52 : rowTop(i) - 2);
     if (i < 3)
       systems[size_t(i)]->move(systems[size_t(i)]->x(), h + 12);
   }
@@ -223,6 +225,7 @@ void ColorPicker::start(QColor c, const QPoint &global, bool allowNone, bool all
   recent = kept.value("recentColors").toStringList().mid(0, 10);
   none = allowNone;
   alpha = allowAlpha;
+  square = addonOn("2d-color-picker");
   sampling = used = false;
   unsetCursor();
   c = c.isValid() ? c : QColor("#9966ff");
@@ -319,8 +322,14 @@ void ColorPicker::paintEvent(QPaintEvent *) {
   }
   p.setFont(blockFont(12, QFont::Bold));
   for (int i = 0; i < rows(); ++i) {
-    int y = head() + 46 + i * 46;
+    int y = rowTop(i);
     p.setPen(theme().text);
+    if (flat() && (i == 1 || i == 2)) { // beside the square
+      p.setFont(blockFont(10, QFont::Bold));
+      p.drawText(QRect(208, rowTop(1) + (i - 1) * 52, 60, 18), Qt::AlignVCenter, T(names[i]));
+      p.setFont(blockFont(12, QFont::Bold));
+      continue;
+    }
     p.drawText(QRect(16, y, 170, 18), Qt::AlignVCenter, T(names[i]));
     QLinearGradient g(23, 0, 247, 0);
     for (int k = 0; k <= 24; ++k) {
@@ -355,6 +364,29 @@ void ColorPicker::paintEvent(QPaintEvent *) {
     p.setBrush(i == 3 ? mixed(value) : color());
     p.drawEllipse(QPointF(at, y + 31), 6.5, 6.5);
   }
+  if (flat()) {
+    QRectF r = squareAt();
+    QImage field(47, 35, QImage::Format_RGB32);
+    for (int j = 0; j < field.height(); ++j)
+      for (int i = 0; i < field.width(); ++i)
+        field.setPixel(i, j, mixed({value[0], i / double(field.width() - 1), 1 - j / double(field.height() - 1)}).rgb());
+    QPainterPath round;
+    round.addRoundedRect(r, 6, 6);
+    p.save();
+    p.setClipPath(round);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.drawImage(r, field, QRectF(.5, .5, field.width() - 1, field.height() - 1));
+    p.restore();
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(QColor(128, 128, 128, 90), 1));
+    p.drawPath(round);
+    QPointF at(r.left() + value[1] * r.width(), r.bottom() - value[2] * r.height());
+    p.setBrush(mixed(value));
+    p.setPen(QPen(QColor(0, 0, 0, 120), 1));
+    p.drawEllipse(at, 9, 9);
+    p.setPen(QPen(Qt::white, 2.5));
+    p.drawEllipse(at, 7, 7);
+  }
   int y = below();
   p.setPen(theme().border);
   p.drawLine(1, y + 4, width() - 2, y + 4);
@@ -380,9 +412,19 @@ void ColorPicker::paintEvent(QPaintEvent *) {
     p.drawRect(r);
   }
 }
-void ColorPicker::apply(QPoint pt) {
+void ColorPicker::apply(QPoint pt, bool oneWay) {
   if (active < 0)
     return;
+  if (active == 4) {
+    QRectF r = squareAt();
+    double x = qBound(0., (pt.x() - r.left()) / r.width(), 1.), y = qBound(0., (r.bottom() - pt.y()) / r.height(), 1.);
+    if (oneWay) // only the value that changed more
+      (std::fabs(x - pressed[1]) * r.width() > std::fabs(y - pressed[2]) * r.height() ? y = pressed[2] : x = pressed[1]);
+    value[1] = x;
+    value[2] = y;
+    changed();
+    return;
+  }
   (active == 3 ? opacity : value[size_t(active)]) = qBound(0., (pt.x() - 23) / 224., 1.);
   changed();
 }
@@ -412,8 +454,11 @@ void ColorPicker::mousePressEvent(QMouseEvent *e) {
       return;
     }
   for (int i = 0; i < rows(); ++i)
-    if (QRect(8, head() + 64 + i * 46, 254, 28).contains(pt))
+    if (!(flat() && (i == 1 || i == 2)) && QRect(8, rowTop(i) + 18, 254, 28).contains(pt))
       active = i;
+  if (flat() && squareAt().adjusted(-6, -4, 5, 4).contains(pt))
+    active = 4;
+  pressed = value;
   for (int i = 0; i < recent.size(); ++i)
     if (recentAt(i).contains(pt)) {
       take(QColor(recent[i]));
@@ -445,7 +490,7 @@ void ColorPicker::mouseMoveEvent(QMouseEvent *e) {
     return;
   }
   if (e->buttons() & Qt::LeftButton)
-    apply(e->pos());
+    apply(e->pos(), e->modifiers() & Qt::ShiftModifier);
 }
 void ColorPicker::mouseReleaseEvent(QMouseEvent *) { active = -1; }
 void ColorPicker::keyPressEvent(QKeyEvent *e) {

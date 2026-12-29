@@ -30,6 +30,8 @@ public:
                  const QVector<QPair<QString, QString>> &broadcasts,
                  const QStringList &extensions, bool stage);
   void setGlow(const QSet<QString> &ids);
+  void setRunning(const QSet<QString> &ids, QColor color); // outlines the blocks at work
+  QImage picture(const std::vector<ScriptP> &of) const;     // of whole scripts
   void showReport(const QString &block, const QString &text);
   void reveal(const QString &block);
   void insert(const Obj &part, QPoint global); // drop external blocks here
@@ -184,7 +186,9 @@ private:
   double zoom = .675;
   QPointF scroll{0, 0}; // world coordinate at the canvas' top left
   QHash<int, QPair<QPointF, double>> remembered;
-  QSet<QString> glow;
+  QSet<QString> glow, running;
+  QColor runningColor;
+  void savePicture(const std::vector<ScriptP> &of);
   QString selected;
   QImage watermark;
 

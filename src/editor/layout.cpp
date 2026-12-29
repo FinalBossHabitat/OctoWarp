@@ -6,6 +6,7 @@ static const Korean texts{
     {"The costumes are open in their own window.", "모양이 별도의 창에 열려 있습니다."},
     {"Show the window", "창 보기"},
     {"Put back here", "여기로 되돌리기"},
+    {"Search sprites", "스프라이트 찾기"},
     {"Choose what is shown, and where", "보일 것과 놓을 자리를 화면에서 직접 고릅니다"},
 };
 // Wayland does not tell where windows are, so a point cannot be found in another one.
@@ -221,6 +222,15 @@ QWidget *Editor::buildMenuBar() {
   makePiece(blockLabel, "block-count");
   l->addWidget(blockLabel);
   l->addStretch();
+  videoButton = button("film", "", nullptr, [this] { video ? keepVideo() : startVideo(); });
+  videoButton->setProperty("on", !video); // so that it is drawn at first
+  makePiece(videoButton, "mediarecorder");
+  refreshVideo();
+  padButton = button("gamepad", "", nullptr, [this] { padDialog(); });
+  padButton->setToolTip(T("Gamepad"));
+  padButton->setAccessibleName(T("Gamepad"));
+  makePiece(padButton, "gamepad");
+  refreshPad();
   button("upload", T("Save to your computer"), nullptr, [this] { save(false); });
   makePiece(button("help", "", nullptr, [this] { helpDialog(); }), "window-buttons/help");
   orderLayout(l, "menu-bar");
@@ -746,6 +756,10 @@ void Editor::buildControls() {
       settings.setValue("volume", v);
     refreshButtons();
   });
+  connect(volumeSlider, &QSlider::sliderReleased, this, [this] { QTimer::singleShot(400, this, &Editor::leaveVolume); });
+  volumeNear = false;
+  muteButton->installEventFilter(this);
+  volumeSlider->installEventFilter(this);
   last->addWidget(volumeSlider);
   makePiece(muteButton, "mute-project");
   makePiece(volumeSlider, "vol-slider");
@@ -754,14 +768,19 @@ void Editor::buildControls() {
   numbers->setContentsMargins(6, 0, 0, 0);
   numbers->setSpacing(6);
   int n = 0;
-  for (auto [id, name] : {std::pair{"fps", "Frame counter"}, {"clones", "Clone counter"}, {"mouse-pos", "Mouse position"}}) {
+  // In TurboWarp's colors. The clones are last, because they come and go.
+  for (auto [id, name, look] : {std::tuple{"fps", "Frame counter", "color:#ffab19;"}, {"mouse-pos", "Mouse position", "color:#5cb1d6;"},
+                                {"clones", "Clone counter", "color:#a065ff;padding-left:20px;"}}) {
     auto b = stats[size_t(n++)] = new QLabel;
     b->setTextFormat(Qt::PlainText);
-    b->setStyleSheet("font-size:11px;");
+    b->setStyleSheet(QString("font-size:11px;font-weight:bold;") + look);
     b->setToolTip(T(name));
     numbers->addWidget(b);
     makePiece(b, id);
   }
+  cloneIcon = new QLabel(stats[2]);
+  cloneIcon->setFixedSize(16, 16);
+  cloneIcon->setStyleSheet("padding:0;"); // not the one of the number
   numbers->addStretch();
   orderLayout(numbers, "numbers");
   first->addWidget(statsBox);
@@ -776,38 +795,27 @@ void Editor::buildControls() {
 }
 // The name, place, size and direction of the selected sprite.
 QWidget *Editor::buildInfo() {
-  auto info = new QWidget;
+  auto info = infoBox = new QWidget;
   info->setObjectName("info");
   info->setAttribute(Qt::WA_StyledBackground);
-  info->setFixedHeight(100);
-  info->setStyleSheet("QWidget#info{background:" + theme().panelAlt.name() + ";border-top-left-radius:7px;border-top-right-radius:7px;border-bottom:1px solid " +
-                      theme().border.name(QColor::HexArgb) + ";} QLineEdit{padding:0 8px;}");
   auto g = new QVBoxLayout(info);
-  g->setContentsMargins(12, 8, 12, 8);
-  auto one = new QHBoxLayout, two = new QHBoxLayout;
-  one->setSpacing(6);
-  two->setSpacing(6);
-  g->addLayout(one);
-  g->addLayout(two);
-  auto label = [&](QHBoxLayout *to, const QString &s, bool optional = true) {
-    auto h = new QLabel(s);
-    to->addWidget(h);
-    if (optional)
-      infoLabels << h;
+  for (auto &row : infoRows) {
+    row = new QHBoxLayout;
+    g->addLayout(row);
+  }
+  // arrangeInfo() puts all of these into the rows.
+  auto label = [&](const QString &s) {
+    auto h = new QLabel(s, info);
+    infoLabels << h;
   };
-  auto field = [&](QHBoxLayout *to, const QString &name, int width) {
-    auto e = new QLineEdit;
+  auto field = [&](const QString &name) {
+    auto e = new QLineEdit(info);
     e->setAccessibleName(name);
     e->setToolTip(name);
-    if (width) {
-      e->setMinimumWidth(38);
-      e->setMaximumWidth(width);
-    }
-    to->addWidget(e, width ? 0 : 1);
     return e;
   };
-  label(one, T("Sprite"));
-  nameEdit = field(one, T("Sprite name"), 0);
+  label(T("Sprite"));
+  nameEdit = field(T("Sprite name"));
   connect(nameEdit, &QLineEdit::editingFinished, this, [this] {
     auto n = nameEdit->text().trimmed();
     if (onStage() || n.isEmpty() || n == target()["name"].toString()) {
@@ -829,25 +837,30 @@ QWidget *Editor::buildInfo() {
       e->setModified(false);
       refreshInfo();
     });
+    stepNumbers(e, e == sizeEdit, false, [this, e, fn] {
+      if (auto t = vm.targetFor(current); t && !t->stage()) {
+        fn(*t, e->text().toDouble());
+        vm.redraw = true;
+        markModified();
+      }
+    });
   };
-  auto glyph = [&](QHBoxLayout *to, const QString &n) {
-    auto h = new QLabel;
-    h->setPixmap(icon(n, theme().text).pixmap(14, 14));
-    to->addWidget(h);
-  };
-  glyph(one, "x");
-  xEdit = field(one, T("x position"), 58);
-  glyph(one, "y");
-  yEdit = field(one, T("y position"), 58);
+  const char *art[] = {"x", "y", "resize"};
+  for (size_t i = 0; i < 3; ++i) {
+    infoGlyphs[i] = new QLabel(info);
+    infoGlyphs[i]->setPixmap(icon(art[i], theme().text).pixmap(14, 14));
+  }
+  xEdit = field(T("x position"));
+  yEdit = field(T("y position"));
   number(xEdit, [this](Target &t, double n) { vm.moveTo(t, n, t.y); });
   number(yEdit, [this](Target &t, double n) { vm.moveTo(t, t.x, n); });
-  label(two, T("Show"));
+  label(T("Show"));
   showButton = flatButton("eye", T("Show sprite"), 30);
   hideButton = flatButton("eyeoff", T("Hide sprite"), 30);
   for (auto b : {showButton, hideButton}) {
     b->setCheckable(true);
     b->setAutoExclusive(true);
-    two->addWidget(b);
+    b->setParent(info);
     connect(b, &QPushButton::clicked, this, [this, b] {
       if (auto t = vm.targetFor(current); t && !t->stage()) {
         t->visible = b == showButton;
@@ -856,18 +869,59 @@ QWidget *Editor::buildInfo() {
       }
     });
   }
-  two->addStretch();
-  label(two, T("Size"));
-  sizeEdit = field(two, T("Size"), 58);
+  label(T("Size"));
+  sizeEdit = field(T("Size"));
   number(sizeEdit, [this](Target &t, double n) { vm.setSize(t, n); });
-  two->addStretch();
-  label(two, T("Direction"));
-  dirEdit = field(two, T("Direction"), 58);
+  label(T("Direction"));
+  dirEdit = field(T("Direction"));
   number(dirEdit, [this](Target &t, double n) { vm.setDirection(t, n); });
-  auto dial = flatButton("redo", T("Direction and rotation style"), 24);
-  connect(dial, &QPushButton::clicked, this, &Editor::directionPopup);
-  two->addWidget(dial);
+  infoDial = flatButton("redo", T("Direction and rotation style"), 24);
+  infoDial->setParent(info);
+  connect(infoDial, &QPushButton::clicked, this, &Editor::directionPopup);
+  infoNarrow = -1;
+  arrangeInfo(false);
   return info;
+}
+// Beside a small stage two rows have no room for everything, so it gets four.
+void Editor::arrangeInfo(bool narrow) {
+  if (infoNarrow == int(narrow))
+    return;
+  infoNarrow = narrow;
+  for (auto row : infoRows)
+    while (auto item = row->takeAt(0))
+      delete item; // the widgets stay
+  auto put = [&](int row, std::initializer_list<QWidget *> all) {
+    for (auto w : all)
+      infoRows[size_t(row)]->addWidget(w, w == nameEdit || (narrow && qobject_cast<QLineEdit *>(w)) ? 1 : 0);
+  };
+  for (auto e : {xEdit, yEdit, sizeEdit, dirEdit}) {
+    e->setMinimumWidth(narrow ? 42 : 52);
+    e->setMaximumWidth(narrow ? QWIDGETSIZE_MAX : 58);
+  }
+  infoGlyphs[2]->setVisible(narrow); // in place of the word
+  auto &l = infoLabels;
+  if (narrow) {
+    put(0, {nameEdit});
+    put(1, {infoGlyphs[0], xEdit, infoGlyphs[1], yEdit});
+    put(2, {infoGlyphs[2], sizeEdit, dirEdit, infoDial});
+    put(3, {showButton, hideButton});
+    infoRows[3]->addStretch();
+  } else {
+    put(0, {l[0], nameEdit, infoGlyphs[0], xEdit, infoGlyphs[1], yEdit});
+    put(1, {l[1], showButton, hideButton});
+    infoRows[1]->addStretch();
+    put(1, {l[2], sizeEdit});
+    infoRows[1]->addStretch();
+    put(1, {l[3], dirEdit, infoDial});
+  }
+  for (auto row : infoRows)
+    row->setSpacing(narrow ? 4 : 6);
+  auto g = infoBox->layout();
+  g->setContentsMargins(narrow ? QMargins(8, 8, 8, 8) : QMargins(12, 8, 12, 8));
+  g->setSpacing(narrow ? 4 : 6);
+  infoBox->setFixedHeight(narrow ? 158 : 100);
+  infoBox->setStyleSheet("QWidget#info{background:" + theme().panelAlt.name() + ";border-top-left-radius:7px;border-top-right-radius:7px;border-bottom:1px solid " +
+                         theme().border.name(QColor::HexArgb) + ";} QLineEdit{padding:0 " + (narrow ? "4px" : "8px") + ";}");
 }
 QWidget *Editor::buildSpritePanel() {
   auto box = new QFrame;
@@ -876,6 +930,17 @@ QWidget *Editor::buildSpritePanel() {
   v->setContentsMargins(1, 1, 1, 1);
   v->setSpacing(0);
   v->addWidget(buildInfo());
+  spriteFilter = new QLineEdit;
+  spriteFilter->setObjectName("find");
+  spriteFilter->setPlaceholderText(T("Search sprites"));
+  spriteFilter->setAccessibleName(T("Search sprites"));
+  spriteFilter->setClearButtonEnabled(true);
+  connect(spriteFilter, &QLineEdit::textChanged, this, [this](const QString &s) { sprites->setFilter(s); });
+  auto searchRow = new QHBoxLayout;
+  searchRow->setContentsMargins(8, 6, 8, 0);
+  searchRow->addWidget(spriteFilter);
+  v->addLayout(searchRow);
+  makePiece(spriteFilter, "search-sprites");
   auto area = new QScrollArea;
   area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   sprites = new TileList({70, 64});
@@ -895,7 +960,7 @@ QWidget *Editor::buildSpritePanel() {
     renameSprite(i + 1, f + "//" + project.targets[i + 1]["name"].toString().section("//", -1));
   });
   connect(sprites, &TileList::picked, this, [this](int i) { selectTarget(project.uids.value(i + 1)); });
-  connect(sprites, &TileList::removeWanted, this, [this](int i) { removeTarget(i + 1); });
+  connect(sprites, &TileList::removeWanted, this, [this](int i) { askRemoveTarget(i + 1); });
   connect(sprites, &TileList::moved, this, [this](int from, int to) {
     edit(T("Reorder sprites"), 0, [&] {
       project.targets.move(from + 1, to + 1);
@@ -923,7 +988,7 @@ QWidget *Editor::buildSpritePanel() {
     if (a == dup)
       duplicateTarget(i + 1);
     else if (a == del)
-      removeTarget(i + 1);
+      askRemoveTarget(i + 1);
     else
       try {
         auto data = project.exportSprite(i + 1);
@@ -1069,10 +1134,22 @@ void Editor::layoutStage() {
   controls->layout()->setContentsMargins(fullscreen ? side + 6 : 0, 0, fullscreen ? side + 6 : 0, 0);
   right->layout()->setContentsMargins(fullscreen ? QMargins() : addonOn("editor-stage-left") ? QMargins(9, 0, 0, 8) : QMargins(0, 0, 9, 8));
   for (auto h : infoLabels)
-    h->setVisible(w >= 420);
-  volumeSlider->setVisible(pieceShown("vol-slider") && w >= 345);
+    h->setVisible(w >= 460);
+  arrangeInfo(w < 345);
+  refreshVolume();
   volumeSlider->setFixedWidth(fullscreen ? 140 : 80);
   right->layout()->activate();
+}
+void Editor::refreshVolume() {
+  // Without the speaker there would be no way to get it.
+  bool open = volumeNear || ::arranging() || addonFlag("vol-slider", "always") || !pieceShown("mute-project");
+  volumeSlider->setVisible(pieceShown("vol-slider") && open && stage->width() >= 345);
+}
+void Editor::leaveVolume() {
+  if (volumeSlider->isSliderDown() || volumeSlider->underMouse()) // its own leaving comes later
+    return;
+  volumeNear = muteButton->underMouse();
+  refreshVolume();
 }
 // Only inside of the window, which keeps its size.
 void Editor::setFullscreen(bool on) {

@@ -19,7 +19,7 @@ jobs:
     steps:
       - run: >-
           dnf -y install git tar zstd ccache gcc-c++ cmake ninja-build pkgconf-pkg-config python3 google-noto-sans-fonts
-          qt6-qtbase-devel qt6-qtsvg-devel qt6-qtdeclarative-devel libzip-devel SDL3-devel libsndfile-devel
+          qt6-qtbase-devel qt6-qtsvg-devel qt6-qtdeclarative-devel libzip-devel SDL3-devel libsndfile-devel libvpx-devel opus-devel
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:
@@ -46,7 +46,7 @@ jobs:
           g++ cmake ninja-build pkgconf python3 fonts-noto-core
           qt6-base-dev qt6-base-private-dev qt6-svg-dev qt6-declarative-dev qt6-wayland qt6-image-formats-plugins
           qt6-xdgdesktopportal-platformtheme fcitx5-frontend-qt6
-          libgl-dev libzip-dev libsdl3-dev libsndfile1-dev libssl3t64
+          libgl-dev libzip-dev libsdl3-dev libsndfile1-dev libvpx-dev libopus-dev libssl3t64
       - uses: actions/checkout@v4
       - run: |
           curl -fsSL -o /opt/linuxdeploy https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
@@ -120,7 +120,7 @@ jobs:
           pacboy: >-
             gcc:p ccache:p cmake:p ninja:p pkgconf:p python:p ntldd:p
             qt6-base:p qt6-svg:p qt6-declarative:p qt6-tools:p qt6-translations:p
-            libzip:p sdl3:p libsndfile:p
+            libzip:p sdl3:p libsndfile:p libvpx:p opus:p
       - uses: actions/cache@v4
         with:
           path: .ccache

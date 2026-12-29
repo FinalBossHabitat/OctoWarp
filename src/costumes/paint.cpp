@@ -35,7 +35,12 @@ void PaintEditor::buildCommands(QVBoxLayout *l) {
     h->setProperty("wideOnly", true);
     return h;
   };
-  auto divider = [](QBoxLayout *to, const QString &key) { // it moves with what is behind it
+  // Pictures made of pixels are always changed as a whole.
+  auto some = [this] { return !canvas->vector || canvas->chosen(); };
+  auto shapes = [this] { return canvas->chosen() > 0; };
+  auto many = [this] { return canvas->chosen() > 1; };
+  auto grouped = [this] { return canvas->choseGroup(); };
+  auto divider = [this](QBoxLayout *to, const QString &key, const std::function<bool()> &when = {}) { // it moves with what is behind it
     auto room = new QWidget;
     auto l = new QHBoxLayout(room);
     l->setContentsMargins(4, 0, 4, 0);
@@ -47,6 +52,8 @@ void PaintEditor::buildCommands(QVBoxLayout *l) {
     room->setProperty("rowKey", "paint-buttons/" + key);
     room->setProperty("line", true);
     to->addWidget(room);
+    if (when)
+      later << Later{room, [this, when] { return !tight && when(); }};
   };
   auto one = new QHBoxLayout;
   one->setSpacing(4);
@@ -65,18 +72,21 @@ void PaintEditor::buildCommands(QVBoxLayout *l) {
     mark("undo", {b1, b2});
   }
   if (button("group")) {
-    divider(one, "group");
+    divider(one, "group", [many, grouped] { return many() || grouped(); });
     auto b1 = action(one, "group", T("Group"), [this] { canvas->group(); }, true);
     auto b2 = action(one, "ungroup", T("Ungroup"), [this] { canvas->ungroup(); }, true);
     mark("group", {b1, b2});
+    later << Later{b1, many} << Later{b2, grouped};
   }
   if (button("order")) {
-    divider(one, "order");
+    divider(one, "order", shapes);
     auto b1 = action(one, "forward", T("Forward"), [this] { canvas->reorder(1); }, true);
     auto b2 = action(one, "backward", T("Backward"), [this] { canvas->reorder(-1); }, true);
     auto b3 = action(one, "front", T("Front"), [this] { canvas->reorder(2); }, true);
     auto b4 = action(one, "back", T("Back"), [this] { canvas->reorder(-2); }, true);
     mark("order", {b1, b2, b3, b4});
+    for (auto b : {b1, b2, b3, b4})
+      later << Later{b, shapes};
   }
   one->addStretch();
   action(one, "gear", T("Arrange"), [this] { emit arrangeWanted(); });
@@ -118,26 +128,29 @@ void PaintEditor::buildCommands(QVBoxLayout *l) {
     if (canvas->tool == "select" || canvas->tool == "reshape")
       canvas->applyStroke();
   });
-  if (button("clipboard")) {
-    divider(two, "clipboard");
-    auto b1 = action(two, "copy", T("Copy"), [this] { canvas->copy(); });
-    auto b2 = action(two, "cut", T("Cut"), [this] {
-      canvas->copy();
-      canvas->removeSelected();
-    });
-    auto b3 = action(two, "paste", T("Paste"), [this] { canvas->paste(); });
-    mark("clipboard", {b1, b2, b3});
-  }
-  if (button("delete")) {
-    divider(two, "delete");
-    auto b1 = action(two, "trash", T("Delete"), [this] { canvas->removeSelected(); });
-    mark("delete", {b1});
-  }
+  // What is always there comes first, so that nothing moves when shapes are chosen.
   if (button("flip")) {
     divider(two, "flip");
     auto b1 = action(two, "fliph", T("Flip Horizontal"), [this] { canvas->flip(true); });
     auto b2 = action(two, "flipv", T("Flip Vertical"), [this] { canvas->flip(false); });
     mark("flip", {b1, b2});
+  }
+  if (button("clipboard")) {
+    divider(two, "clipboard");
+    auto b1 = action(two, "paste", T("Paste"), [this] { canvas->paste(); });
+    auto b2 = action(two, "copy", T("Copy"), [this] { canvas->copy(); });
+    auto b3 = action(two, "cut", T("Cut"), [this] {
+      canvas->copy();
+      canvas->removeSelected();
+    });
+    mark("clipboard", {b1, b2, b3});
+    later << Later{b2, some} << Later{b3, some};
+  }
+  if (button("delete")) {
+    divider(two, "delete", some);
+    auto b1 = action(two, "trash", T("Delete"), [this] { canvas->removeSelected(); });
+    mark("delete", {b1});
+    later << Later{b1, some};
   }
   two->addStretch();
   orderLayout(two, "paint-two");
@@ -371,7 +384,14 @@ PaintEditor::PaintEditor(QWidget *parent) : QWidget(parent) {
   clearCostume();
 }
 void PaintEditor::compact() {
-  compactTools(this, size().width() < 650 || addonOn("editor-compact"));
+  tight = size().width() < 650 || addonOn("editor-compact");
+  compactTools(this, tight);
+  followSelection();
+}
+void PaintEditor::followSelection() {
+  for (auto &l : later)
+    if (bool on = arranging() || l.when(); on == l.widget->isHidden())
+      l.widget->setVisible(on);
 }
 void PaintEditor::resizeEvent(QResizeEvent *e) {
   compact();
@@ -551,9 +571,9 @@ void PaintEditor::buildOptions(QVBoxLayout *to) {
   // Combining shapes
   auto l = box({}, [](const QString &t, bool v) { return v && t == "select" && button("combine"); });
   mark("combine", {l->parentWidget()});
-  for (auto [key, label] : {std::pair{"merge", "Merge"}, {"mask", "Mask"}, {"subtract", "Subtract"}, {"exclude", "Exclude"}})
-    small(l, key, T(label), false, [this, k = QString(key)] { canvas->combine(k); });
   small(l, "center", T("Center"), false, [this] { canvas->center(); });
+  for (auto [key, label] : {std::pair{"merge", "Merge"}, {"mask", "Mask"}, {"subtract", "Subtract"}, {"exclude", "Exclude"}})
+    later << Later{small(l, key, T(label), false, [this, k = QString(key)] { canvas->combine(k); }), [this] { return canvas->chosen() > 1; }};
   // Points
   l = box({}, [](const QString &t, bool v) { return v && t == "reshape"; });
   small(l, "curved", T("Curved"), false, [this] { canvas->bend(true); });
@@ -814,14 +834,16 @@ void PaintEditor::toolAction(const QString &what) {
     emit toolWanted(what);
 }
 void PaintEditor::restyle() {
+  // Only what is switched on has the color of the program.
+  const QColor calm(theme().dark ? "#99aacc" : "#66779a");
   for (auto it = icons.begin(); it != icons.end(); ++it) {
     bool tool = it.key()->isCheckable() && it.key() != onion && it.key() != snap;
     if (it.key() == onion || it.key() == snap) {
-      it.key()->setIcon(icon(it.value(), it.key()->isChecked() ? QColor(Qt::white) : QColor("#99aacc")));
+      it.key()->setIcon(icon(it.value(), it.key()->isChecked() ? QColor(Qt::white) : calm));
       continue;
     }
-    it.key()->setIcon(icon(it.value(), tool ? (it.key()->isChecked() ? QColor(Qt::white) : QColor("#99aacc"))
-                                            : theme().accent));
+    it.key()->setIcon(icon(it.value(), tool ? (it.key()->isChecked() ? QColor(Qt::white) : calm)
+                                            : calm));
   }
   fillButton->setIcon(gradientSample(gradients(false) ? fillKind : 0, fill, fill2, {36, 26}));
   strokeButton->setIcon(hasStroke ? gradientSample(gradients(true) ? strokeKind : 0, stroke, stroke2, {36, 26}) : colorSample(stroke, {36, 26}, true));
@@ -856,13 +878,14 @@ void PaintEditor::refresh() {
     showSide();
   showOptions();
   auto label = v ? T("Convert to Bitmap") : T("Convert to Vector");
-  bool tight = QWidget::width() - (layers && !layers->isHidden() ? 200 : 0) < 520;
-  convertButton->setText(tight ? QString() : label);
+  bool slim = QWidget::width() - (layers && !layers->isHidden() ? 200 : 0) < 520;
+  convertButton->setText(slim ? QString() : label);
   convertButton->setToolTip(label);
   convertButton->setAccessibleName(label);
   convertButton->setIcon(icon(v ? "bitmap" : "vector", Qt::white));
   if (!v && (canvas->tool == "reshape" || canvas->tool == "pen"))
     setTool("select");
+  followSelection();
   restyle();
 }
 void PaintEditor::pickColor(int which) {

@@ -16,6 +16,16 @@ with tempfile.TemporaryDirectory() as directory:
     base = Path(directory)
     demo, source, saved = [base / (name + ".sb3") for name in ("demo","source","saved")]
     run("--test","demo",demo,base/"demo.png")
+    # The video that the test records: a WebM file whose parts are where it says.
+    video = (base / "demo.png.webm").read_bytes()
+    assert video.startswith(b"\x1a\x45\xdf\xa3") and all(part in video for part in (b"webm", b"V_VP8", b"A_OPUS", b"OpusHead"))
+    segment = video.index(b"\x18\x53\x80\x67")
+    assert segment + 12 + (int.from_bytes(video[segment + 4:segment + 12], "big") & (1 << 56) - 1) == len(video)
+    for name in (b"\x15\x49\xa9\x66", b"\x16\x54\xae\x6b", b"\x1c\x53\xbb\x6b"):
+        entry = video.index(b"\x53\xab", segment)
+        entry = video.index(name, entry)
+        at = segment + 12 + int.from_bytes(video[entry + 14:entry + 22], "big")
+        assert video[at:at + 4] == name
     # A crash, and the start after it.
     crashed = base / "crashed"
     crashed.mkdir()

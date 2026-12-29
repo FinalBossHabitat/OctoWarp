@@ -19,6 +19,8 @@ public:
   bool canDrag = true; // sprites follow the mouse in the editor
   double lerp = 1;
   QColor pickColor(QPoint global);
+  QImage picture(QSize size); // all that is seen, for videos
+  bool pointer = false; // shown while a gamepad moves it
   void useGpu(bool on, bool smoothEdges = false); // falls back to the processor
   QString card() const; // the graphics card in use, or nothing
 
@@ -64,6 +66,8 @@ private:
   static bool sizable(const Monitor &m) { return m.mode() == "list" || m.mode() == "table"; }
 
   void paintAbove(QPainter &p, bool corners); // bubbles and monitors
+  void drawAbove(QPainter &p);                // the same in stage pixels
+  bool filming = false;
 
   VM &vm;
   GpuStage *gpu = nullptr;

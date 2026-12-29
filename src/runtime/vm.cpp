@@ -370,6 +370,22 @@ QSet<QString> VM::glowing(const Sprite *sprite) const {
       ids << th->top;
   return ids;
 }
+QSet<QString> VM::running(const Sprite *sprite) const {
+  QSet<QString> ids;
+  auto add = [&](const Script *s, int pc) {
+    // The counter is already behind the instruction that a script waits in.
+    auto it = std::upper_bound(s->marks.begin(), s->marks.end(), pc - 1, [](int at, auto &m) { return at < m.first; });
+    if (it != s->marks.begin())
+      ids << std::prev(it)->second;
+  };
+  for (auto &th : threads)
+    if (!th->done && th->script && th->target->sprite.get() == sprite) {
+      add(th->script, th->pc);
+      for (size_t i = th->frames.size(), least = i > 50 ? i - 50 : 0; i-- > least;)
+        add(th->frames[i].script, th->frames[i].pc);
+    }
+  return ids;
+}
 void VM::edgeHats() {
   QSet<QString> used;
   for (auto &s : sprites)

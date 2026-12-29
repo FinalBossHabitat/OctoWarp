@@ -9,6 +9,7 @@ static const Korean texts{
     {"replace with a file", "파일로 바꾸기"},
     {"Replace costume", "모양 바꾸기"},
     {"Replace sound", "소리 바꾸기"},
+    {"Delete the sprite \"%1\"?", "\"%1\" 스프라이트를 삭제할까요?"},
 };
 
 // ---------------------------------------------------------------- targets
@@ -33,6 +34,15 @@ void Editor::removeTarget(int i) {
     if (project.indexOf(current) < 0)
       current = project.uids[qMin(i, int(project.uids.size()) - 1)];
   });
+}
+void Editor::askRemoveTarget(int i) {
+  if (i < 1 || i >= project.targets.size())
+    return;
+  if (addonOn("remove-sprite-confirm") &&
+      QMessageBox::question(this, T("Delete sprite"), T("Delete the sprite \"%1\"?").arg(project.targets[i]["name"].toString().section("//", -1))) !=
+          QMessageBox::Yes)
+    return;
+  removeTarget(i);
 }
 void Editor::duplicateTarget(int i) {
   auto t = project.targets.value(i);

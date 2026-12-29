@@ -20,17 +20,19 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(ZIP REQUIRED IMPORTED_TARGET libzip)
 pkg_check_modules(SDL REQUIRED IMPORTED_TARGET sdl3)
 pkg_check_modules(SNDFILE REQUIRED IMPORTED_TARGET sndfile)
+pkg_check_modules(VPX REQUIRED IMPORTED_TARGET vpx)
+pkg_check_modules(OPUS REQUIRED IMPORTED_TARGET opus)
 add_executable(octowarp WIN32
   src/main.cpp
   src/base/addons.cpp src/base/korean.cpp src/base/lang.cpp
   src/ui/colorpicker.cpp src/ui/ui.cpp
   src/project/folder.cpp src/project/git.cpp src/project/merge.cpp src/project/project.cpp
   src/drawing/fonts.cpp src/drawing/pathdata.cpp src/drawing/svgexport.cpp src/drawing/svgimport.cpp src/drawing/vector.cpp
-  src/runtime/audio.cpp src/runtime/compiler.cpp src/runtime/effects.cpp src/runtime/extensions.cpp
+  src/runtime/audio.cpp src/runtime/compiler.cpp src/runtime/effects.cpp src/runtime/extensions.cpp src/runtime/gamepad.cpp
     src/runtime/monitors.cpp src/runtime/nativeassets.cpp src/runtime/nativejson.cpp
     src/runtime/nativelooks.cpp src/runtime/natives.cpp src/runtime/prims.cpp src/runtime/render.cpp
     src/runtime/tables.cpp src/runtime/targets.cpp src/runtime/value.cpp src/runtime/vm.cpp
-    src/runtime/vmproject.cpp src/runtime/web.cpp
+    src/runtime/video.cpp src/runtime/vmproject.cpp src/runtime/web.cpp
   src/blocks/blockedit.cpp src/blocks/blockinputs.cpp src/blocks/blocktools.cpp src/blocks/blockview.cpp
     src/blocks/nativespecs.cpp src/blocks/outline.cpp src/blocks/palette.cpp src/blocks/specs.cpp src/blocks/workspace.cpp
     src/blocks/workspacemenus.cpp src/blocks/workspacemouse.cpp src/blocks/workspacepaint.cpp
@@ -40,9 +42,9 @@ add_executable(octowarp WIN32
     src/costumes/strokes.cpp src/costumes/vectortools.cpp
   src/editor/addonsdialog.cpp src/editor/arrange.cpp src/editor/assets.cpp src/editor/backpack.cpp src/editor/blockdialog.cpp
     src/editor/costumebatch.cpp src/editor/download.cpp src/editor/editor.cpp src/editor/extensionlibrary.cpp
-    src/editor/fonts.cpp src/editor/git.cpp src/editor/layout.cpp
+    src/editor/fonts.cpp src/editor/gamepad.cpp src/editor/git.cpp src/editor/layout.cpp
     src/editor/projectdata.cpp src/editor/recorder.cpp src/editor/recovery.cpp src/editor/scriptlist.cpp src/editor/settings.cpp src/editor/sounds.cpp src/editor/tableeditor.cpp
-    src/editor/tilelist.cpp src/editor/variables.cpp)
+    src/editor/tilelist.cpp src/editor/variables.cpp src/editor/video.cpp)
 target_include_directories(octowarp PRIVATE src)
 # The headers of Qt take most of the time, so they are compiled only once.
 option(OCTOWARP_PRECOMPILE "Precompile the common headers" ON)
@@ -60,7 +62,7 @@ endif()
 qt_add_resources(octowarp assets PREFIX "/" BASE resources
   FILES resources/check.svg resources/down.svg resources/addons.json)
 target_link_libraries(octowarp PRIVATE Qt6::Widgets Qt6::Concurrent Qt6::Network Qt6::Svg Qt6::Qml Qt6::OpenGL Qt6::OpenGLWidgets
-  PkgConfig::ZIP PkgConfig::SDL PkgConfig::SNDFILE)
+  PkgConfig::ZIP PkgConfig::SDL PkgConfig::SNDFILE PkgConfig::VPX PkgConfig::OPUS)
 install(TARGETS octowarp)
 enable_testing()
 find_package(Python3 COMPONENTS Interpreter)

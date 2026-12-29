@@ -2,7 +2,29 @@
 #include "base/addons.h"
 #include <cmath>
 
+static const Korean texts{
+    {"Save script as a picture", "스크립트를 그림으로 저장"},
+    {"Save all scripts as a picture", "모든 스크립트를 그림으로 저장"},
+    {"Pictures (*.png)", "그림 (*.png)"},
+    {"Could not save the picture", "그림을 저장하지 못했습니다"},
+};
+
 // ---------------------------------------------------------------- menus
+
+void Workspace::savePicture(const std::vector<ScriptP> &of) {
+  auto img = picture(of);
+  if (img.isNull())
+    return;
+  auto path = QFileDialog::getSaveFileName(window(), T("Save script as a picture"),
+                                           QStandardPaths::writableLocation(QStandardPaths::PicturesLocation) + "/blocks.png", T("Pictures (*.png)"));
+  if (path.isEmpty())
+    return;
+  if (!path.endsWith(".png", Qt::CaseInsensitive))
+    path += ".png";
+  QSaveFile f(path);
+  if (!f.open(QIODevice::WriteOnly) || !img.save(&f, "PNG") || !f.commit())
+    QMessageBox::warning(window(), T("Could not save the picture"), f.errorString());
+}
 
 void Workspace::contextMenuEvent(QContextMenuEvent *e) {
   if (mode == Dragging)
@@ -91,6 +113,7 @@ void Workspace::blockMenu(const QString &id, QPoint global) {
   switchMenu(m, id);
   auto pack = m.addAction(T("Save to Backpack"));
   pack->setVisible(addonOn("backpack"));
+  auto photo = addonOn("blocks2image") ? m.addAction(T("Save script as a picture")) : nullptr;
   m.addSeparator();
   QStringList ids;
   blocks::collect(blocks, id, ids, false);
@@ -110,7 +133,9 @@ void Workspace::blockMenu(const QString &id, QPoint global) {
     blocks::placeTop(blocks, root, s->pos + s->find(id)->pos + QPointF(40, 40));
     selected = root;
     commit(T("Duplicate"));
-  } else if (a == fold)
+  } else if (a == photo)
+    savePicture({scriptOf(id)});
+  else if (a == fold)
     toggleFold(id);
   else if (a == copy)
     copyBlock(id);
@@ -159,6 +184,9 @@ void Workspace::canvasMenu(QPoint global) {
   auto zones = m.addAction(T("Script areas"));
   zones->setCheckable(true);
   zones->setChecked(showAreas);
+  auto photo = addonOn("blocks2image") ? m.addAction(T("Save all scripts as a picture")) : nullptr;
+  if (photo)
+    photo->setEnabled(!scripts.empty());
   m.addSeparator();
   int count = 0;
   for (auto v : blocks)
@@ -174,6 +202,8 @@ void Workspace::canvasMenu(QPoint global) {
     emit redoRequested();
   else if (a == paste)
     pasteBlock(toWorld(press));
+  else if (a == photo)
+    savePicture(scripts);
   else if (a == fold || a == open)
     foldAll(a == fold);
   else if (a == zones) {

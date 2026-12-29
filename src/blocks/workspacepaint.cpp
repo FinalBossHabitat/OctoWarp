@@ -117,6 +117,11 @@ void Workspace::drawCanvas(QPainter &p) {
       s->paint(p, s->find(flash) ? flash : s->find(selected) ? selected : QString(),
                glow.contains(s->root), visible.translated(-s->pos));
       s->paintFolds(p, visible.translated(-s->pos));
+      p.setBrush(Qt::NoBrush);
+      p.setPen(QPen(runningColor, 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      for (auto &id : std::as_const(running))
+        if (auto b = s->find(id))
+          p.drawPath(b->path.translated(s->pos + b->pos));
     }
   }
   if (preview)
@@ -337,6 +342,27 @@ void Workspace::drawHoveredBlock(QPainter &p) {
   p.restore();
   f.script->paint(p, {}, false);
   p.restore();
+}
+QImage Workspace::picture(const std::vector<ScriptP> &of) const {
+  QRectF all;
+  for (auto &s : of)
+    all |= s->bounds.translated(s->pos);
+  if (all.isEmpty())
+    return {};
+  all.adjust(-12, -12, 12, 12);
+  // Twice the size stays sharp, as long as the picture does not get enormous.
+  double times = qMin(2., qMin(16000 / qMax(all.width(), all.height()), std::sqrt(6e7 / (all.width() * all.height()))));
+  QImage out((all.size() * times).toSize().expandedTo({1, 1}), QImage::Format_ARGB32_Premultiplied);
+  if (out.isNull())
+    return {};
+  out.fill(Qt::transparent);
+  QPainter p(&out);
+  p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform);
+  p.scale(times, times);
+  p.translate(-all.topLeft());
+  for (auto &s : of)
+    s->paint(p);
+  return out;
 }
 void Workspace::resizeEvent(QResizeEvent *) {
   closeEditor();

@@ -17,6 +17,7 @@ struct Compiler {
   }
   int here() const { return int(s.code.size()); }
   void patch(int at) { s.code[at].a = here(); }
+  void mark(const QString &id) { s.marks.push_back({here(), id}); }
   void push(const Value &v) {
     s.pool.push_back(v);
     put(Op::Push, int(s.pool.size()) - 1);
@@ -185,6 +186,7 @@ struct Compiler {
       auto b = block(id);
       if (b.isEmpty())
         break;
+      mark(id);
       statement(id, b);
       id = b["next"].toString();
     }
@@ -197,12 +199,14 @@ struct Compiler {
       int top = here();
       int test = put(Op::Repeat);
       body(b, "SUBSTACK");
+      mark(id); // the loop again, not the last block in it
       put(Op::Yield);
       put(Op::Jump, top);
       patch(test);
     } else if (op == "control_forever") {
       int top = here();
       body(b, "SUBSTACK");
+      mark(id); // the loop again, not the last block in it
       put(Op::Yield);
       put(Op::Jump, top);
     } else if (op == "control_while" || op == "control_repeat_until") {
@@ -210,6 +214,7 @@ struct Compiler {
       input(b, "CONDITION", true);
       int test = put(op == "control_while" ? Op::JumpFalse : Op::JumpTrue);
       body(b, "SUBSTACK");
+      mark(id); // the loop again, not the last block in it
       put(Op::Yield);
       put(Op::Jump, top);
       patch(test);
@@ -232,6 +237,7 @@ struct Compiler {
       int test = put(Op::ForEach);
       variable(b, Op::SetGlobal, Op::SetLocal);
       body(b, "SUBSTACK");
+      mark(id); // the loop again, not the last block in it
       put(Op::Yield);
       put(Op::Jump, top);
       patch(test);
@@ -244,6 +250,7 @@ struct Compiler {
       put(Op::Prim, prim(primitives()["#eachThreadVariable"].fn), 2);
       put(Op::Pop);
       body(b, "SUBSTACK");
+      mark(id); // the loop again, not the last block in it
       put(Op::Yield);
       put(Op::Jump, top);
       patch(test);
@@ -382,6 +389,7 @@ Script *VM::compile(Unit &unit, Target &t, const QString &block,
   auto op = b["opcode"].toString();
   auto spec = findSpec(op);
   if (hat == "report") {
+    c.mark(block);
     c.expression(block);
     c.put(Op::Report);
   } else if (!hat.isEmpty()) {

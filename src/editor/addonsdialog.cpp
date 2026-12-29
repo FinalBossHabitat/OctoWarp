@@ -32,13 +32,13 @@ struct AddonGroup {
 const QVector<AddonGroup> &addonGroups() {
   static const QVector<AddonGroup> list = {
       {"Popular", {"script-areas", "block-folding", "middle-click-popup", "block-switching", "backpack", "folders", "onion-skinning", "paint-snap", "fps", "mouse-pos"}},
-      {"Window", {"editor-compact", "find-bar", "script-list", "variable-manager", "block-count", "backpack", "expanded-backpack"}},
-      {"Building with blocks", {"middle-click-popup", "block-switching", "block-duplicate", "block-cherry-picking", "editor-searchable-dropdowns", "reorder-custom-inputs"}},
-      {"Reading scripts", {"script-areas", "block-folding", "jump-to-def", "editor-comment-previews", "editor-devtools"}},
+      {"Window", {"editor-compact", "find-bar", "script-list", "variable-manager", "block-count", "backpack", "expanded-backpack", "search-sprites"}},
+      {"Building with blocks", {"middle-click-popup", "block-switching", "block-duplicate", "block-cherry-picking", "editor-searchable-dropdowns", "reorder-custom-inputs", "editor-number-arrow-keys"}},
+      {"Reading scripts", {"script-areas", "block-folding", "jump-to-def", "editor-comment-previews", "editor-devtools", "editor-stepping", "blocks2image"}},
       {"Variables and messages", {"data-category-tweaks-v2", "tables", "swap-local-global", "rename-broadcasts", "hide-new-variables"}},
-      {"Drawing", {"onion-skinning", "paint-snap", "paint-skew", "color-picker", "pick-colors-from-stage", "bitmap-copy", "disable-paste-offset"}},
-      {"Playing", {"pause", "mute-project", "vol-slider", "fps", "clones", "mouse-pos", "disable-stage-drag-select"}},
-      {"Sprites, sounds and files", {"folders", "move-to-top-bottom", "drag-drop", "mp3-sounds"}},
+      {"Drawing", {"onion-skinning", "paint-snap", "paint-skew", "color-picker", "2d-color-picker", "pick-colors-from-stage", "bitmap-copy", "disable-paste-offset"}},
+      {"Playing", {"gamepad", "mediarecorder", "pause", "mute-project", "vol-slider", "fps", "clones", "mouse-pos", "disable-stage-drag-select"}},
+      {"Sprites, sounds and files", {"folders", "move-to-top-bottom", "drag-drop", "remove-sprite-confirm", "mp3-sounds"}},
   };
   return list;
 }

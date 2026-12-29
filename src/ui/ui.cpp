@@ -2,6 +2,7 @@
 #include "base/addons.h"
 #include "base/addons.h"
 #include <QSvgRenderer>
+#include <cmath>
 
 static Theme current;
 const Theme &theme() { return current; }
@@ -212,6 +213,11 @@ void drawIcon(QPainter &p, const QString &name, const QRectF &r, QColor color) {
       {"hdupload", "<path S stroke-width='2.400' d='M12 11V2M8 5.500L12 2l4 3.500'/><path F d='M2 13h3v3.500h2.500V13h3v10h-3v-3.500H5V23H2zM13 13h4a5 5 0 010 10h-4zM16 15.800v4.400h1a2.200 2.200 0 000-4.400z'/>"},
       {"search", "<circle S cx='10' cy='10' r='6.500' stroke-width='2.400'/><path S stroke-width='2.800' d='M15 15l6 6'/>"},
       {"record", "<path F d='M12 2a3.500 3.500 0 013.500 3.500v6a3.500 3.500 0 01-7 0v-6A3.500 3.500 0 0112 2z'/><path S d='M5 11a7 7 0 0014 0M12 18v4M8 22h8'/>"},
+      {"film", "<path F d='M2 6h13v12H2zM16.500 10.500L22 7v10l-5.500-3.500z'/>"},
+      {"filming", "<circle cx='12' cy='12' r='10.500' fill='#fff'/><circle cx='12' cy='12' r='6.500' fill='#e02020'/>"},
+      {"clones", "<path fill='#dcc9ff' d='M1 2l4 3.500h4L13 2v8.500a6 6 0 01-12 0z'/><path fill='#bc96ff' d='M5 4l4 3.500h4L17 4v8.500a6 6 0 01-12 0z'/><path fill='#a065ff' d='M9 6l4 3.500h4.500L22 6v9a6.500 6.500 0 01-13 0z'/>"},
+      {"clonesfull", "<path fill='#ffd1d8' d='M1 2l4 3.500h4L13 2v8.500a6 6 0 01-12 0z'/><path fill='#ff91a3' d='M5 4l4 3.500h4L17 4v8.500a6 6 0 01-12 0z'/><path fill='#ff6680' d='M9 6l4 3.500h4.500L22 6v9a6.500 6.500 0 01-13 0z'/>"},
+      {"gamepad", "<path F fill-rule='evenodd' d='M7 6h10a6 6 0 015.900 7l-.900 5a2.600 2.600 0 01-4.600 1.200L15.500 16.500h-7l-1.900 2.700A2.600 2.600 0 012 18l-.900-5A6 6 0 017 6zM6.500 8.500v1.700H4.800v1.600h1.700v1.700h1.600v-1.700h1.700v-1.600H8.100V8.500zM15.800 8.500a1.250 1.250 0 100 2.500 1.250 1.250 0 000-2.500zM18 11.300a1.250 1.250 0 100 2.500 1.250 1.250 0 000-2.500z'/>"},
       {"undo", "<path F d='M9 4v4.500c7 0 11 3 12.500 10-3-4-6.500-5.300-12.500-5.300V18l-7-7z'/>"},
       {"redo", "<path F d='M15 4v4.500c-7 0-11 3-12.500 10 3-4 6.500-5.300 12.500-5.300V18l7-7z'/>"},
       {"select", "<path F d='M6 2l13 12-6 .800 3.500 6.500-3 1.500-3.300-6.600L6 20z'/>"},
@@ -443,6 +449,53 @@ QPushButton *flatButton(const QString &iconName, const QString &tip, int size,
   b->setFocusPolicy(Qt::NoFocus);
   return b;
 }
+
+namespace {
+class NumberSteps : public QObject {
+public:
+  NumberSteps(QLineEdit *e, bool positive, bool whole, std::function<void()> fn)
+      : QObject(e), field(e), positive(positive), whole(whole), stepped(std::move(fn)) {
+    e->installEventFilter(this);
+  }
+  bool eventFilter(QObject *, QEvent *event) override {
+    if (event->type() != QEvent::KeyPress || !addonOn("editor-number-arrow-keys"))
+      return false;
+    auto e = static_cast<QKeyEvent *>(event);
+    if ((e->key() != Qt::Key_Up && e->key() != Qt::Key_Down) || e->modifiers() & Qt::ControlModifier)
+      return false;
+    static const QHash<QString, const char *> sizes = {{"hundredth", "0.01"}, {"tenth", "0.1"}, {"one", "1"}, {"ten", "10"}};
+    const QString key = e->modifiers() & Qt::ShiftModifier ? "shift" : e->modifiers() & Qt::AltModifier ? "alt" : "regular";
+    auto value = [&](const QString &k) { return addonValue("editor-number-arrow-keys", k).toString(); };
+    auto step = addonValue("editor-number-arrow-keys", "useCustom").toBool() ? value(key + "Custom") : QString(sizes.value(value(key), ""));
+    auto text = field->text().trimmed();
+    static const QRegularExpression plain("^-?[0-9]*\\.?[0-9]*$");
+    bool ok;
+    double by = step.toDouble(&ok);
+    if (!ok || !plain.match(text).hasMatch() || !plain.match(step).hasMatch())
+      return false;
+    if (whole)
+      by = std::ceil(by);
+    auto decimals = [](const QString &s) { return s.contains('.') ? int(s.size() - s.indexOf('.')) - 1 : 0; };
+    double next = text.toDouble() + (e->key() == Qt::Key_Up ? by : -by);
+    if (positive)
+      next = qMax(0., next);
+    auto out = QString::number(next, 'f', whole ? 0 : qMin(15, qMax(decimals(text), decimals(step))));
+    if (out.contains('.'))
+      out.remove(QRegularExpression("\\.?0+$"));
+    field->setText(out == "-0" ? "0" : out);
+    field->setModified(true);
+    if (stepped)
+      stepped();
+    return true;
+  }
+
+private:
+  QLineEdit *field;
+  bool positive, whole;
+  std::function<void()> stepped;
+};
+} // namespace
+void stepNumbers(QLineEdit *field, bool positive, bool whole, std::function<void()> stepped) { new NumberSteps(field, positive, whole, std::move(stepped)); }
 
 FlowLayout::FlowLayout(QWidget *parent, int g) : QLayout(parent), gap(g) { setContentsMargins(0, 0, 0, 0); }
 FlowLayout::~FlowLayout() {

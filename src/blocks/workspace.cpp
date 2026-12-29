@@ -219,6 +219,13 @@ void Workspace::setGlow(const QSet<QString> &ids) {
   glow = ids;
   update();
 }
+void Workspace::setRunning(const QSet<QString> &ids, QColor color) {
+  if (ids == running && color == runningColor)
+    return;
+  running = ids;
+  runningColor = color;
+  update();
+}
 void Workspace::showReport(const QString &block, const QString &text) {
   report = {block, text.left(300)};
   reportTimer.start(5000);

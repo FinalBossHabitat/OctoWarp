@@ -58,6 +58,7 @@ private:
   void restyle();
   void pickColor(int which); // fill, outline, 4 the page
   void compact();
+  void followSelection(); // hides what needs shapes while none are chosen
   bool gradients(bool outline) const;
   QBrush brush(bool outline, const QRectF &box) const;
   void buildCommands(QVBoxLayout *to);
@@ -87,6 +88,12 @@ private:
   QWidget *strokeBox;
   QMap<QString, QToolButton *> tools;
   QVector<QToolButton *> vectorOnly;
+  struct Later {
+    QWidget *widget;
+    std::function<bool()> when;
+  };
+  QVector<Later> later; // shown for a selection only
+  bool tight = false;   // no room for names and lines
   QHash<QToolButton *, QString> icons;
   ColorPicker *picker;
   QColor fill = QColor("#9966ff"), stroke = QColor("#000000");
@@ -148,6 +155,10 @@ public:
   void restyleText();
   void blend(const QString &mode);
   bool hasText() const;
+  int chosen() const { return vector ? int(selected.size()) : 0; } // shapes
+  bool choseGroup() const {
+    return vector && std::ranges::any_of(selected, [this](int i) { return i < doc.items.size() && !doc.items[i].groups.isEmpty(); });
+  }
   void loadGhosts();
   bool vector = true;
   QString tool = "select";

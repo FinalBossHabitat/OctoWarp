@@ -58,6 +58,9 @@ private:
 QPushButton *flatButton(const QString &iconName, const QString &tip, int size = 32,
                         QColor color = {});
 
+// The arrow keys change the number in a field, by as much as the addon says.
+void stepNumbers(QLineEdit *field, bool positive = false, bool whole = false, std::function<void()> stepped = {});
+
 // The round red "add" button with a menu that slides out on hover.
 class AddButton : public QToolButton {
   Q_OBJECT
@@ -113,15 +116,19 @@ protected:
 
 private:
   enum System { Hsb, Rgb, Okhsl };
-  void apply(QPoint p);
+  void apply(QPoint p, bool oneWay = false);
   QColor mixed(const std::array<double, 3> &v) const; // without opacity
   QColor color() const;
   void take(QColor c);
   void changed();
   void show_(); // values into the fields
   int rows() const { return alpha ? 4 : 3; }
+  // A square for two of the values, instead of a slider for each.
+  bool flat() const { return square && system != Rgb; }
+  int rowTop(int i) const { return head() + 46 + i * 46 + (flat() && i > 2 ? 54 : 0); }
+  QRect squareAt() const { return {14, rowTop(1) + 4, 178, 136}; }
   int head() const { return !pairs ? 0 : kind ? 92 : 48; }
-  int below() const { return head() + 46 + rows() * 46; }
+  int below() const { return head() + 46 + rows() * 46 + (flat() ? 54 : 0); }
   QRect sideAt(int i) const { return {i ? 165 : 55, 52, 50, 30}; }
   void start(QColor c, const QPoint &global, bool allowNone, bool allowAlpha);
   void arrange();
@@ -131,6 +138,8 @@ private:
   std::array<double, 3> value{0, 1, 1};
   double opacity = 1;
   int system = Hsb, active = -1;
+  bool square = false;
+  std::array<double, 3> pressed{}; // the values when the mouse went down
   bool none = false, sampling = false, alpha = false, used = false;
   QColor before;
   bool pairs = false;

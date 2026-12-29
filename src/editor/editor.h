@@ -1,5 +1,7 @@
 #pragma once
 #include "runtime/extensions.h"
+#include "runtime/gamepad.h"
+#include "runtime/video.h"
 #include "costumes/paint.h"
 #include "editor/sounds.h"
 #include "stage/stage.h"
@@ -11,6 +13,7 @@ void eachBlock(Obj &target, const std::function<bool(Obj &)> &fn);
 
 class Git;
 class QLockFile;
+class QTemporaryFile;
 
 class Editor : public QMainWindow {
   Q_OBJECT
@@ -135,6 +138,7 @@ private:
   void addCostume(Obj c, int uid = 0);
   void addSound(Obj s, int uid = 0);
   void removeTarget(int index);
+  void askRemoveTarget(int index); // for people, who can press the wrong button
   void duplicateTarget(int index);
   void removeAsset(bool art, int index);
   void duplicateAsset(bool art, int index);
@@ -204,6 +208,29 @@ private:
   void directionPopup();
   void find(const QString &text);
 
+  // Filming the stage, see video.cpp.
+  void startVideo();
+  void film();
+  bool stopVideo(); // the file is whole then
+  void keepVideo(); // stops and asks where to
+  void refreshVideo();
+  std::unique_ptr<QTemporaryFile> videoFile;
+  std::unique_ptr<VideoWriter> video;
+  QElapsedTimer videoClock;
+  double videoNext = 0;
+
+  // Playing with a gamepad, see gamepad.cpp.
+  Obj padSettings(); // of the project, or what suits it
+  void storePad(const Obj &pad);
+  void playWithPad();
+  void refreshPad();
+  void padDialog();
+  Gamepad pad;
+  Obj padMap;
+  bool padDirty = true, padMouse = false, padTest = false;
+  QSet<QString> padKeys; // that it holds down
+  QElapsedTimer padClock, padHeld, padRepeat;
+
   JsExtensions extensions{vm};
   QVector<Change> history;
   int position = 0;
@@ -231,6 +258,9 @@ private:
   QElapsedTimer sinceStep;
   int frame = 0;
   int refreshStats(); // the line above the stage
+  void refreshVolume(); // the slider comes when the mouse is on the speaker
+  void leaveVolume();
+  bool volumeNear = false;
   QElapsedTimer sinceCount;
   int pictures = 0, picturesPerSecond = 0;
   QSettings settings{"OctoWarp", "OctoWarp"};
@@ -238,7 +268,8 @@ private:
 
   // Rebuilt with the theme
   QWidget *left = nullptr, *right = nullptr, *menubar = nullptr, *pane = nullptr, *controls = nullptr, *divider = nullptr;
-  QLineEdit *title = nullptr, *findBox = nullptr;
+  QLineEdit *title = nullptr, *findBox = nullptr, *spriteFilter = nullptr;
+  QPushButton *videoButton = nullptr, *padButton = nullptr;
   QPushButton *tabs[4] = {};
   QTreeWidget *variables = nullptr;
   QLineEdit *variableFilter = nullptr;
@@ -250,7 +281,8 @@ private:
   QWidget *artSlot = nullptr, *artPanel = nullptr, *artAway = nullptr;
   SoundEditor *sound = nullptr;
   TileList *costumes = nullptr, *sounds = nullptr, *sprites = nullptr, *stageTile = nullptr, *pack = nullptr;
-  std::array<QLabel *, 3> stats{}; // pictures per second, clones, mouse
+  std::array<QLabel *, 3> stats{}; // pictures per second, mouse, clones
+  QLabel *cloneIcon = nullptr;
   QWidget *statsBox = nullptr;
   QWidget *packBody = nullptr;
   QPointer<QWidget> arranger; // while arranging the window
@@ -261,6 +293,12 @@ private:
   QLineEdit *nameEdit = nullptr, *xEdit = nullptr, *yEdit = nullptr, *sizeEdit = nullptr, *dirEdit = nullptr;
   QPushButton *showButton = nullptr, *hideButton = nullptr;
   QVector<QWidget *> infoLabels;
+  QWidget *infoBox = nullptr;
+  std::array<QHBoxLayout *, 4> infoRows{};
+  std::array<QLabel *, 3> infoGlyphs{}; // across, up, size
+  QPushButton *infoDial = nullptr;
+  int infoNarrow = -1; // how it is arranged now
+  void arrangeInfo(bool narrow);
   QAction *undoAction = nullptr, *redoAction = nullptr, *turboAction = nullptr, *fpsAction = nullptr;
   QListWidget *results = nullptr;
   QWidget *scriptSide = nullptr;

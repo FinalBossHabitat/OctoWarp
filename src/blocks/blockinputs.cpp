@@ -49,6 +49,9 @@ void Workspace::editText(const QString &block, const ViewItem &item, QRectF scre
   };
   fit();
   connect(e, &QLineEdit::textChanged, this, fit);
+  bool isNote = item.source == "$note";
+  if (numeric || isNote || (item.kind == ViewItem::Literal && item.literal == 10))
+    stepNumbers(e, isNote || item.literal == 5 || item.literal == 6, isNote || item.literal == 6 || item.literal == 7);
   bool field = item.source == "$note";
   finishEdit = [this, e, block, item, field] {
     if (e->text() == item.text)

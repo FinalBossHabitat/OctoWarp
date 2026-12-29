@@ -21,6 +21,7 @@ QJsonValue addonValue(const QString &id, const QString &setting);
 bool addonFlag(const QString &id, const QString &setting);
 void setAddonOn(const QString &id, bool on);
 void setAddonValue(const QString &id, const QString &setting, const QJsonValue &v);
+QJsonObject savedAddons(const QByteArray &json); // stored settings, with what is new since then
 QJsonObject addonSettings();                 // whole file, for exporting
 bool importAddons(const QJsonObject &file);  // false when it is not such a file
 void resetAddons();

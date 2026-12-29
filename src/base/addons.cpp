@@ -39,7 +39,7 @@ const QVector<AddonInfo> &addonList() {
       {"window-buttons", "Choose window buttons", "Only the chosen buttons are shown. Turn this off to show all of them.", {{"advanced", "Advanced"}, {"help", "Help"}, {"full", "Full screen"}}},
       {"pause", "Pause button", "Adds a pause button next to the green flag.", {}},
       {"mute-project", "Mute button", "Ctrl-click the green flag to mute the project.", {}},
-      {"vol-slider", "Volume slider", "Adds a volume slider next to the green flag.", {{"defVol", "Starting volume", "", 0, 100}, {"always", "Always show"}}},
+      {"vol-slider", "Volume slider", "Adds a volume slider that appears when the mouse is on the speaker.", {{"defVol", "Starting volume", "", 0, 100}, {"always", "Always show"}}},
       {"clones", "Clone counter", "Shows the number of clones next to the stop button.", {{"showicononly", "Show only an icon and the number"}}},
       {"fps", "Frame counter", "Shows next to the stop button how many pictures the project draws in a second.", {}},
       {"mouse-pos", "Mouse position", "Shows next to the stop button where the mouse is.", {}},
@@ -54,11 +54,40 @@ const QVector<AddonInfo> &addonList() {
       {"paint-skew", "Skewing", "Hold Ctrl and drag an edge handle to skew the selection.", {}},
       {"bitmap-copy", "Copy images", "Copied bitmap selections can be pasted in other programs.", {}},
       {"disable-paste-offset", "Paste in place", "Pastes shapes exactly where they were copied.", {}},
+      {"search-sprites", "Search sprites", "Adds a search field above the sprites when there are 8 or more.", {}},
+      {"remove-sprite-confirm", "Ask before deleting sprites", "Asks whether a sprite should really be deleted.", {}},
+      {"2d-color-picker", "Color square", "Pick a color on a square instead of with two sliders. Hold Shift to change only one of the two values.", {}},
+      {"editor-number-arrow-keys", "Change numbers with the arrow keys", "Press the up or down key in a field with a number.", {{"regular", "Arrow key", "none=Nothing|hundredth=0.01|tenth=0.1|one=1|ten=10"}, {"shift", "With Shift", "none=Nothing|hundredth=0.01|tenth=0.1|one=1|ten=10"}, {"alt", "With Alt", "none=Nothing|hundredth=0.01|tenth=0.1|one=1|ten=10"}}},
+      {"gamepad", "Gamepad", "Play projects with a gamepad. The button in the menu bar chooses what its buttons press.", {{"hide", "Hide the button while no gamepad is connected"}}},
+      {"mediarecorder", "Record a video", "Adds a button to the menu bar that films the stage, with its sound.", {}},
+      {"blocks2image", "Save blocks as a picture", "Right-click a script or the script area to save it as a picture.", {}},
+      {"editor-stepping", "Outline running blocks", "Shows which block every script is at.", {}},
       {"mp3-sounds", "Save edited sounds as MP3", "Edited sounds take less space. Turn this off to keep them as WAV.", {}},
   };
   return list;
 }
 static const Korean texts{
+    {"Search sprites", "스프라이트 찾기"},
+    {"Adds a search field above the sprites when there are 8 or more.", "스프라이트가 8개 이상이면 목록 위에 검색창을 추가합니다."},
+    {"Ask before deleting sprites", "스프라이트를 삭제하기 전에 묻기"},
+    {"Asks whether a sprite should really be deleted.", "스프라이트를 정말 삭제할지 물어봅니다."},
+    {"Color square", "사각형에서 색 고르기"},
+    {"Pick a color on a square instead of with two sliders. Hold Shift to change only one of the two values.", "슬라이더 두 개 대신 사각형에서 색을 고릅니다. Shift를 누르면 한 값만 바뀝니다."},
+    {"Change numbers with the arrow keys", "화살표 키로 숫자 바꾸기"},
+    {"Press the up or down key in a field with a number.", "숫자 칸에서 위쪽이나 아래쪽 화살표 키를 누릅니다."},
+    {"Arrow key", "화살표 키만"},
+    {"With Shift", "Shift와 함께"},
+    {"With Alt", "Alt와 함께"},
+    {"Nothing", "없음"},
+    {"Gamepad", "게임패드"},
+    {"Play projects with a gamepad. The button in the menu bar chooses what its buttons press.", "게임패드로 프로젝트를 플레이합니다. 메뉴 막대의 버튼에서 각 버튼이 누를 키를 고릅니다."},
+    {"Hide the button while no gamepad is connected", "게임패드가 연결되지 않았으면 버튼 숨기기"},
+    {"Record a video", "동영상 녹화"},
+    {"Adds a button to the menu bar that films the stage, with its sound.", "무대를 소리와 함께 녹화하는 버튼을 메뉴 막대에 추가합니다."},
+    {"Save blocks as a picture", "블록을 그림으로 저장"},
+    {"Right-click a script or the script area to save it as a picture.", "스크립트나 스크립트 영역을 오른쪽 클릭해 그림으로 저장합니다."},
+    {"Outline running blocks", "실행 중인 블록 표시"},
+    {"Shows which block every script is at.", "스크립트마다 지금 실행 중인 블록에 테두리를 보여줍니다."},
     {"Script list", "스크립트 목록"},
     {"Lists the scripts of the sprite beside the script area and jumps to them.", "스크립트 영역 옆에 스프라이트의 스크립트를 모아 보여주고, 누르면 그곳으로 이동합니다."},
     {"Adds blocks for values in rows and columns.", "값을 행과 열로 저장하는 테이블 블록을 추가합니다."},
@@ -156,7 +185,7 @@ static const Korean texts{
     {"Mute button", "음소거"},
     {"Ctrl-click the green flag to mute the project.", "Ctrl을 누른 채 초록 깃발을 누르면 음소거합니다."},
     {"Volume slider", "음량 슬라이더"},
-    {"Adds a volume slider next to the green flag.", "초록 깃발 옆에 음량 슬라이더를 추가합니다."},
+    {"Adds a volume slider that appears when the mouse is on the speaker.", "초록 깃발 옆에 음량 슬라이더를 추가합니다."},
     {"Starting volume", "시작 음량"},
     {"Always show", "항상 표시"},
     {"Clone counter", "복제본 수"},
@@ -221,18 +250,39 @@ static QJsonObject defaults() {
       addons[id] = QJsonObject{{"enabled", QLatin1String(id) != QLatin1String("backpack")}, {"settings", values}};
     }
   all["addons"] = addons;
+  all["revision"] = 2;
+  return all;
+}
+QJsonObject savedAddons(const QByteArray &json) {
+  auto all = defaults();
+  auto addons = all["addons"].toObject();
+  auto file = QJsonDocument::fromJson(json).object();
+  auto saved = file["addons"].toObject();
+  // Settings from before these existed say "off" for them, which nobody chose.
+  const int revision = file["revision"].toInt();
+  const bool compact = saved["window-mode"].toObject()["settings"].toObject()["mode"].toInt(-1) == 0;
+  if (!saved.isEmpty() && revision < 1)
+    for (auto id : {"search-sprites", "2d-color-picker", "editor-number-arrow-keys", "gamepad", "mediarecorder", "blocks2image", "remove-sprite-confirm"}) {
+      auto a = saved[id].toObject();
+      if (a.isEmpty())
+        a = addons[id].toObject();
+      a["enabled"] = !compact;
+      saved[id] = a;
+    }
+  if (revision < 2 && saved.contains("gamepad")) { // its button now waits for a gamepad
+    auto a = saved["gamepad"].toObject();
+    auto settings = a["settings"].toObject();
+    settings["hide"] = true;
+    a["settings"] = settings;
+    saved["gamepad"] = a;
+  }
+  for (auto it = saved.begin(); it != saved.end(); ++it)
+    addons[it.key()] = *it;
+  all["addons"] = addons;
   return all;
 }
 static QJsonObject &state() {
-  static QJsonObject s = [] {
-    auto all = defaults();
-    auto addons = all["addons"].toObject();
-    auto saved = QJsonDocument::fromJson(QSettings("OctoWarp", "OctoWarp").value("addons").toByteArray()).object()["addons"].toObject();
-    for (auto it = saved.begin(); it != saved.end(); ++it)
-      addons[it.key()] = *it;
-    all["addons"] = addons;
-    return all;
-  }();
+  static QJsonObject s = savedAddons(QSettings("OctoWarp", "OctoWarp").value("addons").toByteArray());
   return s;
 }
 static void store() {
@@ -349,7 +399,7 @@ void setPiecePlace(const QString &piece, const QString &place) {
 }
 void resetPieces() {
   for (auto id : {"paint-layout", "paint-tools", "paint-buttons", "sound-buttons", "window-buttons", "script-list", "backpack", stageLeft, "find-bar",
-                  "variable-manager", "block-count", "pause", "mute-project", "vol-slider", "editor-compact", "fps", "clones", "mouse-pos", "piece-order"})
+                  "variable-manager", "block-count", "pause", "mute-project", "vol-slider", "editor-compact", "fps", "clones", "mouse-pos", "piece-order", "search-sprites", "mediarecorder", "gamepad"})
     change(id, [&](QJsonObject &a) { a = addonDefault(id); });
   if (int mode = chosenMode(); mode >= 0)
     setWindowMode(mode);
@@ -368,6 +418,9 @@ static const QVector<QPair<QString, int>> &modeParts() {
       {"paint-buttons/clipboard", 1}, {"paint-buttons/delete", 1}, {"paint-buttons/flip", 1}, {"paint-buttons/convert", 1}, {"paint-buttons/zoom", 1},
       {"sound-buttons/clipboard", 1}, {"sound-buttons/new", 1}, {"sound-buttons/speed", 1}, {"sound-buttons/mute", 1}, {"sound-buttons/fade", 1},
       {"sound-buttons/reverse", 1}, {"sound-buttons/effects", 1},
+      // Not in Scratch, but easy and helpful from the start
+      {"search-sprites", 1}, {"2d-color-picker", 1}, {"editor-number-arrow-keys", 1}, {"gamepad", 1}, {"mediarecorder", 1}, {"blocks2image", 1},
+      {"remove-sprite-confirm", 1},
       // TurboWarp
       {"window-buttons/advanced", 2}, {"find-bar", 2}, {"variable-manager", 2}, {"block-count", 2}, {"pause", 2}, {"mute-project", 2}, {"vol-slider", 2},
       {"fps", 2}, {"clones", 2}, {"mouse-pos", 2}, {"middle-click-popup", 2}, {"jump-to-def", 2}, {"editor-devtools", 2}, {"reorder-custom-inputs", 2},

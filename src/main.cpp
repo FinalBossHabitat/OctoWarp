@@ -3,6 +3,8 @@
 #include "editor/download.h"
 #include "project/folder.h"
 #include "project/merge.h"
+#include <QTemporaryFile>
+#include <SDL3/SDL_gamepad.h>
 #include <cmath>
 #ifndef Q_OS_WIN
 #include <poll.h>
@@ -322,8 +324,18 @@ struct SelfTest {
     e.paint->setTool("select");
     for (int i = 0; i < c->doc.items.size(); ++i)
       c->selected << i;
+    // What works on shapes is there while some are chosen.
+    auto seen = [&](const char *name) {
+      return std::ranges::any_of(e.paint->findChildren<QToolButton *>(), [&](auto b) { return b->accessibleName() == name && b->isVisible(); });
+    };
+    bool waits = !seen("Merge") && !seen("Copy") && !seen("Front") && !seen("Group") && seen("Paste") && seen("Center") && seen("Flip Horizontal");
+    const int canvasTop = c->mapTo(&e, QPoint()).y();
     c->update();
     c->grab().save(shot + "-turn.png");
+    e.paint->followSelection();
+    QCoreApplication::processEvents();
+    waits = waits && seen("Merge") && seen("Copy") && seen("Front") && seen("Group") && seen("Delete") && c->mapTo(&e, QPoint()).y() == canvasTop;
+    e.grab().save(shot + "-paintchosen.png");
     auto mouse = [&](QEvent::Type type, QPointF at, Qt::MouseButtons held) {
       QMouseEvent m(type, at, c->mapToGlobal(at), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, held, Qt::NoModifier);
       QCoreApplication::sendEvent(c, &m);
@@ -336,7 +348,7 @@ struct SelfTest {
     c->grab().save(shot + "-turning.png");
     mouse(QEvent::MouseMove, side, Qt::LeftButton);
     const auto now = c->selectionBox();
-    bool ok = std::abs(now.width() - box.height()) < 1 && std::abs(now.height() - box.width()) < 1;
+    bool ok = waits && std::abs(now.width() - box.height()) < 1 && std::abs(now.height() - box.width()) < 1;
     mouse(QEvent::MouseButtonRelease, side, Qt::NoButton);
     c->grab().save(shot + "-turned.png");
     c->forget();
@@ -387,7 +399,7 @@ struct SelfTest {
     e.applyTheme();
     settle();
     ok = ok && e.paint->tools["brush"]->mapTo(&e, QPoint()).y() < e.paint->canvas->mapTo(&e, QPoint()).y() && !e.paint->tools["pen"]->isVisible() &&
-         !e.paint->convertButton->isVisible() && e.paint->tools["select"]->isVisible() && shown() == all - 6 && // the others are in a menu
+         !e.paint->convertButton->isVisible() && e.paint->tools["select"]->isVisible() && shown() == all - 2 && // the others are in a menu, or wait for a selection
          !e.scriptButton->isVisible() &&
          !e.workspace->showAreas && !ScriptView::folding;
     e.grab().save(shot + "-painttop.png");
@@ -408,7 +420,7 @@ struct SelfTest {
            e.pause->isVisible() == (mode > 1) && bool(e.paint->moreMenu) == (mode == 3) &&
            addonOn("block-switching") == (mode > 1) && addonOn("script-areas") == (mode > 2) &&
            std::ranges::any_of(e.workspace->visibleCategories(), [](auto c) { return c->id == "table"; }) == (mode > 2) && e.stats[0]->isVisible() == (mode > 1) &&
-           e.stats[1]->isVisible() == (mode > 1);
+           e.stats[1]->isVisible() == (mode > 1) && !e.stats[2]->isVisible();
       less = shown();
       e.grab().save(shot + QString("-mode%1.png").arg(mode));
       e.setTab(0);
@@ -594,10 +606,55 @@ struct SelfTest {
     e.layoutStage();
     settle();
     const auto beside = [&] { return e.statsBox->parentWidget() == e.stopButton->parentWidget(); };
-    bool ok = e.stats[0]->isVisible() && e.stats[0]->text().contains("FPS") && e.stats[2]->text() == "x 12 y -34" && beside() && e.stage->size() == small;
+    bool ok = e.stats[0]->isVisible() && e.stats[0]->text().contains("FPS") && e.stats[1]->text() == "12, -34" && !e.stats[2]->isVisible() && beside() && e.stage->size() == small;
+    // Clones are counted as soon as there are some, and in red when there cannot be more.
+    auto pip = *std::ranges::find_if(e.vm.order, [](auto &t) { return !t->stage(); });
+    while (e.vm.cloneCount() < 7)
+      e.vm.clone(*pip);
+    e.refreshStats();
+    settle();
+    ok = ok && e.stats[2]->isVisible() && e.stats[2]->text().contains("7") && !e.cloneIcon->property("full").toBool();
+    e.grab().save(shot + "-statsclones.png");
+    while (e.vm.cloneCount() < 300)
+      e.vm.clone(*pip);
+    e.refreshStats();
+    settle();
+    ok = ok && e.cloneIcon->property("full").toBool();
+    e.controls->grab().save(shot + "-statsfull.png");
+    e.vm.stopAll();
+    e.refreshStats();
+    settle();
+    ok = ok && !e.stats[2]->isVisible();
+    // Nothing about the sprite is cut off or on top of something else, whatever the size.
+    auto tidy = [&] {
+      const auto all = e.infoBox->findChildren<QWidget *>(Qt::FindDirectChildrenOnly);
+      for (auto a : all) {
+        if (!a->isVisible())
+          continue;
+        if (!e.infoBox->rect().contains(a->geometry()) || (qobject_cast<QLabel *>(a) && a->width() < a->minimumSizeHint().width()))
+          return false;
+        for (auto b : all)
+          if (a != b && b->isVisible() && a->geometry().intersects(b->geometry()))
+            return false;
+      }
+      for (auto f : {e.xEdit, e.yEdit, e.sizeEdit, e.dirEdit})
+        if (f->width() < f->fontMetrics().horizontalAdvance("-240") + (e.infoNarrow ? 14 : 22)) // with the space around it
+          return false;
+      return e.nameEdit->width() >= 60;
+    };
+    for (int w : {240, 344, 345, 400, 459, 460, 480}) {
+      e.setStageWidth(w);
+      settle();
+      if (!tidy()) {
+        qWarning("The sprite's fields do not fit beside a stage of %d", w);
+        ok = false;
+      }
+      if (w == 345)
+        e.grab().save(shot + "-info345.png");
+    }
     e.setStageWidth(240); // no room beside the button
     settle();
-    ok = ok && !beside() && e.stats[2]->isVisible();
+    ok = ok && !beside() && e.stats[1]->isVisible();
     e.grab().save(shot + "-statssmall.png");
     e.setStageWidth(small.width());
     settle();
@@ -624,6 +681,254 @@ struct SelfTest {
     e.layoutStage();
     settle();
     return ok && e.stage->size() == small;
+  }
+  // Settings that were stored before an addon existed do not turn it off.
+  static bool upgrade() {
+    auto on = [](int mode, bool now) {
+      Obj off{{"enabled", false}};
+      Obj file{{"addons", Obj{{"gamepad", off}, {"editor-stepping", off}, {"window-mode", Obj{{"enabled", true}, {"settings", Obj{{"mode", mode}}}}}}}};
+      if (now)
+        file["revision"] = 1;
+      auto all = savedAddons(QJsonDocument(file).toJson())["addons"].toObject();
+      return std::pair(all["gamepad"].toObject()["enabled"].toBool(), all["editor-stepping"].toObject()["enabled"].toBool());
+    };
+    const std::pair yes(true, false), no(false, false);
+    return on(-1, false) == yes && on(0, false) == no && on(1, false) == yes && on(3, false) == yes && on(1, true) == no;
+  }
+  // Searching sprites, numbers with the arrow keys, pictures of scripts and running blocks.
+  static bool helpers(Editor &e, const QString &shot) {
+    auto json = [&] { e.vm.flush(e.project); return e.project.json(); };
+    const auto whole = json();
+    const int steps = e.position;
+    auto settle = [] {
+      for (int i = 0; i < 4; ++i)
+        QCoreApplication::processEvents();
+    };
+    // The search comes with the eighth sprite.
+    bool ok = !e.spriteFilter->isVisible();
+    while (e.project.targets.size() < 9)
+      e.duplicateTarget(1);
+    settle();
+    ok = ok && e.spriteFilter->isVisible();
+    e.grab().save(shot + "-manysprites.png");
+    while (e.position > steps)
+      e.undo();
+    settle();
+    ok = ok && !e.spriteFilter->isVisible();
+    // The volume comes while the mouse is on the speaker.
+    ok = ok && e.muteButton->isVisible() && !e.volumeSlider->isVisible();
+    QEnterEvent enter(QPointF(5, 5), QPointF(5, 5), e.muteButton->mapToGlobal(QPointF(5, 5)));
+    QCoreApplication::sendEvent(e.muteButton, &enter);
+    ok = ok && e.volumeSlider->isVisible();
+    e.controls->grab().save(shot + "-volume.png");
+    QEvent leave(QEvent::Leave);
+    QCoreApplication::sendEvent(e.muteButton, &leave);
+    e.leaveVolume(); // which happens a moment later
+    ok = ok && !e.volumeSlider->isVisible() && !e.padButton->isVisible();
+    e.spriteFilter->setText("no sprite is called this");
+    ok = ok && e.sprites->tileAt({20, 20}) < 0;
+    e.spriteFilter->setText(e.sprites->tiles[0].name.left(3).toUpper());
+    ok = ok && e.sprites->tileAt({20, 20}) == 0;
+    settle();
+    e.grab().save(shot + "-search.png");
+    e.spriteFilter->clear();
+    auto key = [&](QWidget *w, int k, Qt::KeyboardModifiers with = {}) {
+      QKeyEvent press(QEvent::KeyPress, k, with);
+      QCoreApplication::sendEvent(w, &press);
+    };
+    QLineEdit field("1.5");
+    stepNumbers(&field);
+    auto now = [&](const char *text) { ok = ok && field.text() == text; };
+    key(&field, Qt::Key_Up);
+    now("2.5");
+    key(&field, Qt::Key_Down, Qt::ShiftModifier);
+    now("-7.5");
+    key(&field, Qt::Key_Up, Qt::AltModifier);
+    now("-7.4");
+    field.setText("word");
+    key(&field, Qt::Key_Up);
+    now("word");
+    auto &t = *e.vm.targetFor(e.current);
+    if (!t.stage()) {
+      double x = t.x;
+      key(e.xEdit, Qt::Key_Up);
+      ok = ok && std::fabs(t.x - std::round(x) - 1) < 1e-9;
+      e.xEdit->setModified(false);
+      t.x = x;
+    }
+    auto &w = *e.workspace;
+    e.edit("Run test", e.current, [&] {
+      auto all = e.target()["blocks"].toObject();
+      const char *ops[] = {"event_whenflagclicked", "control_forever", "control_wait"};
+      for (int i = 0; i < 3; ++i) {
+        Obj extra;
+        auto id = QString("run%1").arg(i);
+        all[id] = instantiate(*findSpec(ops[i]), id, extra);
+        for (auto it = extra.begin(); it != extra.end(); ++it)
+          all[it.key()] = *it;
+        blocks::placeTop(all, id, {60, 900});
+      }
+      blocks::attachNext(all, "run0", "run1");
+      blocks::attachStmt(all, "run1", "SUBSTACK", "run2");
+      e.target()["blocks"] = all;
+    });
+    auto script = w.scriptOf("run0");
+    auto one = w.picture({script}), every = w.picture(w.scripts);
+    ok = ok && !one.isNull() && one.width() <= every.width() && one.height() <= every.height() && qAlpha(one.pixel(0, 0)) == 0 &&
+         qAlpha(one.pixel(one.width() / 3, one.height() / 2)) == 255;
+    one.save(shot + "-script.png");
+    auto running = [&] { return e.vm.running(e.vm.targetFor(e.current)->sprite.get()); };
+    const bool had = addonOn("editor-stepping");
+    setAddonOn("editor-stepping", true);
+    e.vm.runScript(e.vm.targetFor(e.current), "run0");
+    e.tick();
+    ok = ok && running().contains("run2") && !running().contains("run1") && w.running.contains("run2");
+    w.reveal("run2");
+    settle();
+    e.grab().save(shot + "-running.png");
+    setAddonOn("editor-stepping", false);
+    e.tick();
+    ok = ok && w.running.isEmpty();
+    setAddonOn("editor-stepping", had);
+    e.vm.stopAll();
+    e.vm.step();
+    ok = ok && running().isEmpty();
+    while (e.position > steps)
+      e.undo();
+    // Two values of a color are on one square.
+    ColorPicker picker(&e);
+    QColor c;
+    QObject::connect(&picker, &ColorPicker::picked, [&](QColor to) { c = to; });
+    picker.open(Qt::red, e.mapToGlobal(QPoint(200, 200)));
+    settle();
+    picker.grab().save(shot + "-square.png");
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(103, 164), picker.mapToGlobal(QPointF(103, 164)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    if (picker.findChildren<QToolButton *>().size() && QSettings("OctoWarp", "OctoWarp").value("colorSystem", 0).toInt() == 0) {
+      QCoreApplication::sendEvent(&picker, &press);
+      ok = ok && std::abs(c.hsvSaturation() - 128) < 8 && std::abs(c.value() - 128) < 8;
+    }
+    picker.hide();
+    return ok && json() == whole;
+  }
+  // A gamepad that SDL makes up presses keys and moves the mouse.
+  static bool gamepad(Editor &e, const QString &shot) {
+    e.padTest = true;
+    e.playWithPad();
+    if (e.pad.connected()) { // a real one
+      e.padTest = false;
+      return true;
+    }
+    SDL_VirtualJoystickDesc d;
+    SDL_INIT_INTERFACE(&d);
+    d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    d.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    d.name = "Test pad";
+    auto id = SDL_AttachVirtualJoystick(&d);
+    if (!id) {
+      qWarning("No virtual gamepad: gamepads are not tested");
+      e.padTest = false;
+      return true;
+    }
+    auto joystick = SDL_OpenJoystick(id);
+    // Triggers rest at the lower end.
+    SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
+    SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
+    auto play = [&] {
+      e.playWithPad();
+      QThread::msleep(5);
+      e.playWithPad();
+    };
+    play();
+    bool ok = e.pad.connected() && e.padButton->isVisible() && e.pad.name() == "Test pad" && e.padKeys.isEmpty() && !e.padMouse;
+    SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_DPAD_LEFT, true);
+    play();
+    ok = ok && e.vm.keyDown("left arrow");
+    SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_DPAD_LEFT, false);
+    e.vm.mouse(0, 0, false);
+    SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHTX, SDL_JOYSTICK_AXIS_MAX);
+    play();
+    ok = ok && !e.vm.keyDown("left arrow") && e.vm.mouseX > 0 && e.vm.mouseY == 0 && e.stage->pointer;
+    SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHTX, 0);
+    SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MAX);
+    play();
+    ok = ok && e.vm.mouseButtons == 1;
+    SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
+    play();
+    ok = ok && !e.vm.mouseButtons;
+    // Other keys are kept in the project, and can be taken back.
+    auto own = e.padSettings();
+    auto buttons = own["buttons"].toArray();
+    buttons[Gamepad::A] = Obj{{"type", "key"}, {"high", "k"}, {"low", QJsonValue::Null}};
+    own["buttons"] = buttons;
+    e.storePad(own);
+    SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    play();
+    ok = ok && e.vm.keyDown("k") && e.padSettings() == own;
+    QTimer::singleShot(200, &e, [&] {
+      if (auto dialog = QApplication::activeModalWidget()) {
+        dialog->grab().save(shot + "-gamepad.png");
+        static_cast<QDialog *>(dialog)->reject();
+      }
+    });
+    e.padDialog();
+    SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    play();
+    ok = ok && !e.vm.keyDown("k");
+    e.undo();
+    ok = ok && e.padSettings() != own;
+    SDL_CloseJoystick(joystick);
+    SDL_DetachVirtualJoystick(id);
+    play();
+    ok = ok && !e.pad.connected() && !e.padButton->isVisible();
+    e.stage->pointer = e.padTest = false;
+    e.vm.stopAll();
+    return ok;
+  }
+  static bool filming(Editor &e, const QString &shot) {
+    // The graphics card, where there is one, films the same as the processor.
+    auto plain = e.stage->picture({480, 360});
+    e.stage->useGpu(true, true);
+    for (int i = 0; i < 20; ++i) {
+      QCoreApplication::processEvents();
+      QThread::msleep(10);
+    }
+    auto drawn = e.stage->picture({480, 360});
+    double apart = 0;
+    for (int y = 0; y < 360; ++y)
+      for (int x = 0; x < 480; ++x)
+        apart += std::abs(qGray(plain.pixel(x, y)) - qGray(drawn.pixel(x, y))) / (480. * 360);
+    if (auto card = e.stage->card(); !card.isEmpty()) {
+      QElapsedTimer clock;
+      clock.start();
+      for (int i = 0; i < 20; ++i)
+        e.stage->picture({960, 720});
+      qInfo().noquote() << "Filming with" << card << clock.elapsed() / 20. << "ms, difference" << apart;
+    }
+    if (apart > 3)
+      return false;
+    e.startVideo();
+    if (!e.video)
+      return false;
+    auto tone = std::make_shared<Clip>();
+    tone->rate = 48000;
+    for (int i = 0; i < 48000; ++i)
+      tone->data.push_back(float(.4 * std::sin(i / 17.)));
+    e.vm.mixer.play(tone, &e);
+    QElapsedTimer clock;
+    clock.start();
+    while (clock.elapsed() < 1500)
+      QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    bool shown = e.videoButton->isVisible() && e.videoButton->text() == "0:01";
+    e.grab().save(shot + "-filming.png");
+    e.stage->picture({960, 720}).save(shot + "-picture.png");
+    if (!e.stopVideo())
+      return false;
+    QFile::remove(shot + ".webm");
+    bool kept = QFile::copy(e.videoFile->fileName(), shot + ".webm");
+    e.videoFile.reset();
+    e.stage->useGpu(false);
+    return shown && kept && e.videoButton->text().isEmpty();
   }
   // The program can end while the costumes are still in their window.
   static bool closing(Editor &e) {
@@ -709,6 +1014,14 @@ static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
     return 16;
   if (!SelfTest::arranging(e, args[4]))
     return 17;
+  if (!SelfTest::upgrade())
+    return 21;
+  if (!SelfTest::helpers(e, args[4]))
+    return 18;
+  if (!SelfTest::gamepad(e, args[4]))
+    return 19;
+  if (!SelfTest::filming(e, args[4]))
+    return 20;
   if (!SelfTest::importing(e))
     return 8;
   if (!SelfTest::recording(e, args[4]))

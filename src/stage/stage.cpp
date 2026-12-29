@@ -109,18 +109,53 @@ void StageView::paintAbove(QPainter &p, bool corners) {
   if (corners) { // cover what lies outside of the rounded stage
     QPainterPath out, in;
     out.addRect(rect());
-    double r = editing ? 7 : 0;
+    double r = editing && !filming ? 7 : 0;
     in.addRoundedRect(QRectF(o, QSizeF(vm.opt.width, vm.opt.height) * s), r, r);
     p.fillPath(out - in, theme().back);
   }
   p.translate(o);
   p.scale(s, s);
+  drawAbove(p);
+}
+void StageView::drawAbove(QPainter &p) {
   for (auto &t : vm.order)
     if (t->visible && !t->bubble.text.isEmpty())
       drawBubble(p, *t);
   for (auto &m : vm.monitors)
     if (m.visible)
       drawMonitor(p, m);
+  if (pointer) {
+    p.save();
+    p.translate(vm.mouseX + vm.opt.width / 2., vm.opt.height / 2. - vm.mouseY);
+    p.setPen(QPen(Qt::white, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(Qt::black);
+    p.drawPolygon(QPolygonF{{0, 0}, {0, 17}, {4, 13.5}, {7, 20}, {10, 18.5}, {7, 12.5}, {12.5, 12.5}});
+    p.restore();
+  }
+}
+QImage StageView::picture(QSize size) {
+  QImage out(size, QImage::Format_RGB32);
+  out.fill(Qt::white);
+  if (vm.order.empty())
+    return out;
+  QPainter p(&out);
+  p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+  if (gpu && gpu->isVisible()) {
+    filming = true; // without round corners
+    auto shot = gpu->grabFramebuffer();
+    filming = false;
+    gpu->update();
+    if (!shot.isNull()) {
+      double r = shot.width() / double(qMax(1, gpu->width()));
+      shot.setDevicePixelRatio(1);
+      p.drawImage(QRectF(out.rect()), shot, QRectF(gpu->area.topLeft() * r, gpu->area.size() * r));
+      return out;
+    }
+  }
+  p.scale(size.width() / double(vm.opt.width), size.height() / double(vm.opt.height));
+  vm.paint(p, size.width() / double(vm.opt.width));
+  drawAbove(p);
+  return out;
 }
 void StageView::paintEvent(QPaintEvent *) {
   if (gpu)
@@ -509,6 +544,7 @@ void StageView::mouseMoveEvent(QMouseEvent *e) {
     return;
   }
   double x = p.x() - vm.opt.width / 2., y = vm.opt.height / 2. - p.y();
+  pointer = false;
   vm.mouse(x, y, e->buttons() != Qt::NoButton);
   if (dragging) {
     if (!moved && QLineF(p, pressAt).length() < 3)

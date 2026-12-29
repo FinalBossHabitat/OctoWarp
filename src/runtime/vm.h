@@ -124,6 +124,7 @@ struct Script {
   std::vector<Proc *> procs;
   std::vector<Prim> prims;
   std::vector<ExtCall> exts;
+  std::vector<std::pair<int, QString>> marks; // where the code of each block starts
 };
 struct Proc {
   ProcInfo *info = nullptr;
@@ -356,6 +357,7 @@ public:
   Script *compile(Unit &unit, Target &t, const QString &block,
                   const QString &hat = {});
   QSet<QString> glowing(const Sprite *sprite) const;
+  QSet<QString> running(const Sprite *sprite) const; // the block every script is at
 
   TargetP targetFor(int uid) const;
   Target *findTarget(const QString &name) const;

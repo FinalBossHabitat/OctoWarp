@@ -144,8 +144,11 @@ void Mixer::mix(float *out, int frames) {
 }
 void Mixer::advance(float *out, int frames) {
   std::fill(out, out + frames * 2, 0.f);
-  if (paused)
+  if (paused) {
+    if (listening)
+      tap.insert(tap.end(), out, out + frames * 2);
     return;
+  }
   for (auto &v : voices) {
     if (!v.clip) {
       if (!v.coming.isFinished())
@@ -159,8 +162,8 @@ void Mixer::advance(float *out, int frames) {
     int ch = v.clip->channels;
     qint64 total = v.clip->frames();
     double step = p.rate * v.clip->rate / outRate;
-    float left = float(v.gain * p.volume * p.left * master),
-          right = float(v.gain * p.volume * p.right * master);
+    float left = float(v.gain * p.volume * p.left),
+          right = float(v.gain * p.volume * p.right);
     for (int i = 0; i < frames; ++i) {
       auto k = qint64(v.pos);
       if (k >= total)
@@ -175,8 +178,14 @@ void Mixer::advance(float *out, int frames) {
     }
   }
   std::erase_if(voices, [](const Voice &v) { return v.over(); });
+  if (listening) {
+    auto from = tap.size();
+    tap.insert(tap.end(), out, out + frames * 2);
+    for (auto i = from; i < tap.size(); ++i)
+      tap[i] = qBound(-1.f, tap[i], 1.f);
+  }
   for (int i = 0; i < frames * 2; ++i)
-    out[i] = qBound(-1.f, out[i], 1.f);
+    out[i] = qBound(-1.f, out[i] * float(master), 1.f);
 }
 void Mixer::idle() {
   // A device can stop asking for sound, for example when it is unplugged or
@@ -257,6 +266,17 @@ void Mixer::setPaused(bool on) {
   idle();
   QMutexLocker l(&lock);
   paused = on;
+}
+void Mixer::listen(bool on) {
+  if (on)
+    open();
+  QMutexLocker l(&lock);
+  listening = on;
+  tap.clear();
+}
+std::vector<float> Mixer::heard() {
+  QMutexLocker l(&lock);
+  return std::exchange(tap, {});
 }
 void Mixer::setMaster(double gain) {
   QMutexLocker l(&lock);

@@ -173,6 +173,8 @@ void PaintCanvas::drawSelection(QPainter &p) const {
   }
 }
 void PaintCanvas::paintEvent(QPaintEvent *) {
+  if (mode == None)
+    QTimer::singleShot(0, ui, &PaintEditor::followSelection);
   if (ui->layers && vector && mode == None)
     QTimer::singleShot(0, ui->layers, &LayerTree::follow);
   if (fitting)

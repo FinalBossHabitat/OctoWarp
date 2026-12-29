@@ -32,6 +32,11 @@ void TileList::arrange() {
   auto folderOf = [&](int i) { return folders ? tiles[i].name.section("//", 0, -2) : QString(); };
   QSet<QString> done;
   for (int i = 0; i < tiles.size(); ++i) {
+    if (!filter.isEmpty()) { // whatever folder they are in
+      if (tiles[i].name.contains(filter, Qt::CaseInsensitive))
+        put(i);
+      continue;
+    }
     auto f = folderOf(i);
     if (f.isEmpty()) {
       put(i);
@@ -81,6 +86,10 @@ QString TileList::folderAt(QPoint p) const {
     if (cells[i].tile < 0 && cellRect(i).contains(p))
       return cells[i].folder;
   return {};
+}
+void TileList::setFilter(const QString &words) {
+  filter = words.trimmed();
+  arrange();
 }
 void TileList::setTiles(const QVector<Tile> &t, int s) {
   tiles = t;
