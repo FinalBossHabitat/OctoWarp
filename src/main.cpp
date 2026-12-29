@@ -336,6 +336,13 @@ struct SelfTest {
       return std::ranges::any_of(e.paint->findChildren<QToolButton *>(), [&](auto b) { return b->accessibleName() == name && b->isVisible(); });
     };
     bool waits = check(!seen("Merge")) && check(!seen("Copy")) && check(!seen("Front") && !seen("Group")) && check(seen("Paste") && seen("Center") && seen("Flip Horizontal"));
+    if (!waits) {
+      fprintf(stderr, "Check failed: chosen %d, vector %d, buttons", c->chosen(), c->vector);
+      for (auto b : e.paint->findChildren<QToolButton *>())
+        if (b->isVisible())
+          fprintf(stderr, ", %s", qPrintable(b->accessibleName()));
+      fprintf(stderr, "\n");
+    }
     const int canvasTop = c->mapTo(&e, QPoint()).y();
     c->update();
     c->grab().save(shot + "-turn.png");
