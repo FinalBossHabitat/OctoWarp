@@ -61,13 +61,9 @@ Editor::Editor(bool quiet) : headless(quiet) {
       vm.mic.start();
   }, Qt::QueuedConnection);
   clock.setTimerType(Qt::PreciseTimer);
-  connect(&clock, &QTimer::timeout, this, &Editor::tick);
-  smooth.setTimerType(Qt::PreciseTimer);
-  smooth.setInterval(16);
-  connect(&smooth, &QTimer::timeout, this, [this] {
-    stage->lerp = qMin(1., sinceStep.nsecsElapsed() / 1e6 / clock.interval());
-    stage->redraw();
-  });
+  connect(&clock, &QTimer::timeout, this, &Editor::pace);
+  if (!headless)
+    frames = qBound(0, settings.value("frames", 0).toInt(), 250);
   autosave.setInterval(5 * 60 * 1000);
   connect(&autosave, &QTimer::timeout, this, &Editor::writeRestorePoint);
   autosave.start();
@@ -127,6 +123,7 @@ void Editor::load(Project p, const QString &name) {
   soundSignature.clear();
   padDirty = true;
   readConfig();
+  vm.setSpeed(1);
   loadProjectExtensions();
   vm.load(project);
   paint->listFonts();
@@ -139,7 +136,7 @@ void Editor::load(Project p, const QString &name) {
   if (!name.isEmpty())
     title->setText(name);
   markModified(false);
-  clock.start(int(std::round(1000 / qMax(1., vm.opt.fps > 0 ? vm.opt.fps : 60.))));
+  startClock();
   layoutStage();
   refresh();
   workspace->setFocus();
@@ -570,32 +567,88 @@ void Editor::refreshButtons() {
   redoAction->setEnabled(position < history.size());
   undoAction->setText(position ? T("Undo") + ": " + history[position - 1].label : T("Undo"));
   turboAction->setText(vm.opt.turbo ? T("Turn off Turbo Mode") : T("Turn on Turbo Mode"));
-  fpsAction->setText(vm.opt.fps == 60 ? T("Turn off 60 FPS Mode") : T("Turn on 60 FPS Mode"));
   if (turboLabel->isHidden() == vm.opt.turbo) {
     turboLabel->setVisible(vm.opt.turbo);
     QTimer::singleShot(0, this, &Editor::layoutStage); // it takes room from the numbers
   }
+  speedButton->setText(QString("%1×").arg(vm.speed()));
+  speedButton->setStyleSheet(QString("font-size:11px;") + (vm.speed() == 1 ? "" : "color:#ffab19;"));
   pause->setIcon(icon(vm.isPaused() ? "resume" : "pause"));
   pause->setToolTip(vm.isPaused() ? T("Resume") : T("Pause"));
   muteButton->setIcon(icon(volume ? "sound" : "mute"));
   muteButton->setToolTip(volume ? T("Mute") : T("Unmute"));
 }
-void Editor::tick() {
+double Editor::stepTime() const { return 1000 / (qMax(1., vm.opt.fps > 0 ? vm.opt.fps : 60.) * vm.speed()); }
+double Editor::pictureRate() const {
+  const double steps = 1000 / stepTime();
+  return frames ? frames : vm.opt.interpolate || smoothMotion ? qMax(60., steps) : steps;
+}
+bool Editor::flowing() const { return pictureRate() * stepTime() > 1010; }
+void Editor::startClock() {
+  paceClock.start();
+  nextStep = stepTime();
+  nextPicture = 0;
+  clock.start(1);
+}
+void Editor::setSpeed(double times) {
+  vm.setSpeed(times);
+  startClock();
+  refreshButtons();
+}
+void Editor::setFrames(int rate) {
+  frames = qBound(0, rate, 250);
+  if (!headless)
+    settings.setValue("frames", frames);
+  startClock();
+}
+void Editor::pace() {
+  // Timers count whole milliseconds, which is too coarse for 60, 120 or 144
+  // frames. So every wait is measured against the time the next one is due.
+  auto time = [this] { return double(paceClock.nsecsElapsed()) / 1e6; };
+  const double start = time(), each = stepTime();
+  if (start - nextStep > 100) // the computer was busy; that time is not made up for
+    nextStep = start;
+  int steps = 0;
+  for (; nextStep <= start + .5; nextStep += each)
+    ++steps;
+  if (steps)
+    tick(steps);
+  const bool between = flowing();
+  if (double now = time(); between && now + .5 >= nextPicture) {
+    // The sprites are on their way from the last step to this one.
+    stage->lerp = vm.isPaused() ? 1 : qBound(0., 1 - (nextStep - now) / each, 1.);
+    stage->refresh();
+    film();
+    ++pictures;
+    nextPicture = qMax(nextPicture + 1000 / pictureRate(), now);
+  }
+  // Fast projects take several steps for one picture.
+  const double due = between ? qMin(nextStep, nextPicture) : qMax(nextStep, start + 4);
+  clock.start(qMax(1, int(std::round(due - time()))));
+}
+void Editor::tick(int steps) {
   bool was = flag->property("running").toBool();
   playWithPad();
-  vm.step();
-  sinceStep.start();
-  bool flowing = vm.opt.interpolate || smoothMotion;
-  if (flowing && !smooth.isActive())
-    smooth.start();
-  else if (!flowing && smooth.isActive()) {
-    smooth.stop();
+  QElapsedTimer spent;
+  spent.start();
+  do {
+    vm.step();
+    drawn |= vm.drawing();
+  } while (--steps > 0 && !vm.isPaused() && spent.elapsed() < 25); // the window has to stay usable
+  if (!flowing()) {
+    const double now = double(paceClock.nsecsElapsed()) / 1e6;
+    const bool due = !frames || now + stepTime() / 2 >= nextPicture;
     stage->lerp = 1;
+    if ((drawn && due) || vm.isPaused()) {
+      stage->refresh();
+      film();
+      pictures += drawn;
+      drawn = false;
+      nextPicture += 1000 / pictureRate();
+      if (nextPicture < now)
+        nextPicture = now;
+    }
   }
-  if (vm.drawing() || vm.isPaused())
-    stage->refresh();
-  if (vm.drawing() || vm.isPaused())
-    film();
   bool now = vm.busy();
   if (was != now) {
     flag->setProperty("running", now);
@@ -608,7 +661,6 @@ void Editor::tick() {
     workspace->setRunning(outlined ? vm.running(t->sprite.get()) : QSet<QString>(),
                           outlined ? QColor(addonValue("editor-stepping", "highlight-color").toString("#0000ff")) : QColor());
   }
-  pictures += vm.drawing();
   if (!sinceCount.isValid())
     sinceCount.start();
   else if (auto ms = sinceCount.elapsed(); ms >= 500) {

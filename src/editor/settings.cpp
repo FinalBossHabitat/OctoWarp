@@ -126,8 +126,9 @@ void Editor::advancedDialog() {
   section(T("Featured"));
   auto row = new QHBoxLayout;
   m.body->addLayout(row);
-  row->addWidget(new QLabel(T("Frames per second")));
-  auto fps = spin(1, 250, int(o.fps > 0 ? o.fps : 60), T("Frames per second"));
+  row->addWidget(new QLabel(T("Steps of the project per second")));
+  auto fps = spin(1, 250, int(o.fps > 0 ? o.fps : 60), T("Steps of the project per second"));
+  fps->setToolTip(T("Most projects run faster with more steps. The number beside the stage only makes them smoother."));
   row->addWidget(fps);
   row->addStretch();
   auto smoothBox = check(T("Interpolation"), o.interpolate, T("Makes movement look smoother without changing project speed."));
@@ -186,7 +187,7 @@ void Editor::advancedDialog() {
     paintSignature.clear(); // the page of the costume editor has another size
     refreshAssets();
   }
-  clock.start(int(std::round(1000 / o.fps)));
+  startClock();
   if (store->isChecked())
     writeConfig();
   vm.redraw = true;
@@ -333,6 +334,71 @@ public:
   void mousePressEvent(QMouseEvent *e) override { mouseMoveEvent(e); }
 };
 } // namespace
+// Opens at the stage and stays open, so that the choices can be tried while the project runs.
+void Editor::speedPopup() {
+  auto f = new QFrame(this, Qt::Popup);
+  f->setAttribute(Qt::WA_DeleteOnClose);
+  f->setObjectName("panel");
+  auto v = new QVBoxLayout(f);
+  auto choices = [&](const QString &name, const QString &hint, const QList<double> &values, const QString &zero, QDoubleSpinBox *other, auto now, auto set) {
+    auto head = new QLabel(name);
+    head->setObjectName("section");
+    v->addWidget(head);
+    auto row = new QHBoxLayout;
+    row->setSpacing(4);
+    v->addLayout(row);
+    QVector<QPushButton *> all;
+    for (double value : values) {
+      auto b = new QPushButton(value ? QString::number(value) : zero);
+      b->setObjectName("choice");
+      b->setCheckable(true);
+      b->setFocusPolicy(Qt::NoFocus);
+      b->setAccessibleName(name + " " + b->text());
+      row->addWidget(b);
+      all << b;
+    }
+    other->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    other->setFixedWidth(64);
+    other->setKeyboardTracking(false); // not before the number is complete
+    other->setAccessibleName(name);
+    other->setToolTip(T("Any other number"));
+    row->addWidget(other);
+    auto mark = [=] {
+      for (int i = 0; i < all.size(); ++i)
+        all[i]->setChecked(values[i] == now());
+      QSignalBlocker quiet(other);
+      other->setValue(now());
+    };
+    for (int i = 0; i < all.size(); ++i)
+      connect(all[i], &QPushButton::clicked, f, [=] {
+        set(values[i]);
+        mark();
+      });
+    connect(other, &QDoubleSpinBox::valueChanged, f, [=](double value) {
+      set(value);
+      mark();
+    });
+    mark();
+    auto note = new QLabel(hint);
+    note->setObjectName("hint");
+    v->addWidget(note);
+  };
+  auto times = new QDoubleSpinBox;
+  times->setRange(.1, 20);
+  choices(T("Playback speed"), T("Waits, the timer and sounds change with it."), {.5, 1, 1.5, 2, 4, 8}, {}, times, [this] { return vm.speed(); },
+          [this](double value) { setSpeed(value); });
+  auto rate = new QDoubleSpinBox;
+  rate->setDecimals(0);
+  rate->setRange(0, 250);
+  rate->setSpecialValueText("-");
+  choices(T("Frames per second"), T("Only how smooth it looks. The speed stays the same."), {0, 30, 60, 120, 144}, T("Automatic"), rate, [this] { return double(frames); },
+          [this](double value) { setFrames(int(value)); });
+  f->adjustSize();
+  // Above the button in full screen too, but never outside of the window.
+  auto at = speedButton->mapTo(this, QPoint(speedButton->width() - f->width(), speedButton->height() + 4));
+  f->move(mapToGlobal(QPoint(qBound(4, at.x(), qMax(4, width() - f->width() - 4)), at.y())));
+  f->show();
+}
 void Editor::directionPopup() {
   auto t = vm.targetFor(current);
   if (!t || t->stage())

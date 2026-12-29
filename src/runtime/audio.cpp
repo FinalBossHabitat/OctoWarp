@@ -161,7 +161,7 @@ void Mixer::advance(float *out, int frames) {
     auto &d = v.clip->data;
     int ch = v.clip->channels;
     qint64 total = v.clip->frames();
-    double step = p.rate * v.clip->rate / outRate;
+    double step = p.rate * (owners.contains(v.owner) ? speed : 1) * v.clip->rate / outRate;
     float left = float(v.gain * p.volume * p.left),
           right = float(v.gain * p.volume * p.right);
     for (int i = 0; i < frames; ++i) {
@@ -266,6 +266,11 @@ void Mixer::setPaused(bool on) {
   idle();
   QMutexLocker l(&lock);
   paused = on;
+}
+void Mixer::setSpeed(double times) {
+  idle();
+  QMutexLocker l(&lock);
+  speed = times;
 }
 void Mixer::listen(bool on) {
   if (on)

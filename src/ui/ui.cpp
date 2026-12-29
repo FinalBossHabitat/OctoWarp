@@ -112,6 +112,8 @@ QPushButton:hover { background:@soft; }
 QPushButton:checked { background:@soft; }
 QPushButton:disabled { color:@faint; }
 QPushButton#flat { border:0; padding:0; }
+QPushButton#choice { padding:5px 8px; }
+QPushButton#choice:checked { background:@accent; color:white; border:1px solid @accent; }
 QPushButton#primary, QPushButton:default { background:@accent; color:white; border:1px solid @accent; }
 QPushButton#primary:hover { background:@accentdark; }
 QMessageBox QPushButton { background:@quiet; border:1px solid @quiet; }

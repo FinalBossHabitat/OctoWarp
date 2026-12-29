@@ -96,7 +96,15 @@ private:
   void refreshSprites();
   void refreshInfo();
   void refreshButtons();
-  void tick();
+  void tick(int steps = 1);
+  void pace(); // makes the steps that are due
+  void startClock(); // after the frame rate or the speed changed
+  double stepTime() const; // in milliseconds
+  double pictureRate() const; // how often in a second the stage is drawn
+  bool flowing() const; // whether there are pictures between the steps
+  void setSpeed(double times);
+  void setFrames(int rate); // 0 for as many as the project makes
+  void speedPopup();
   QPixmap thumb(const Obj &costume, QSize size);
   QPixmap soundThumb(QSize size);
   ClipP clipOf(const Obj &sound);
@@ -254,8 +262,11 @@ private:
   QHash<int, int> soundIndex;
   QHash<int, int> costumeIndex; // drawn in the costume window, whatever scripts switch to
   QWidget *artWindow = nullptr; // holds the costume editor while it is out of its tab
-  QTimer clock, smooth, autosave, recoveryTimer;
-  QElapsedTimer sinceStep;
+  QTimer clock, autosave, recoveryTimer;
+  QElapsedTimer paceClock;
+  double nextStep = 0, nextPicture = 0; // when they are due, on that clock
+  int frames = 0; // pictures in a second that the user wants, whatever the steps of the project
+  bool drawn = false; // something new that no picture shows yet
   int frame = 0;
   int refreshStats(); // the line above the stage
   void refreshVolume(); // the slider comes when the mouse is on the speaker
@@ -286,7 +297,7 @@ private:
   QWidget *statsBox = nullptr;
   QWidget *packBody = nullptr;
   QPointer<QWidget> arranger; // while arranging the window
-  QPushButton *flag = nullptr, *pause = nullptr, *stopButton = nullptr, *fullButton = nullptr, *muteButton = nullptr;
+  QPushButton *flag = nullptr, *pause = nullptr, *stopButton = nullptr, *fullButton = nullptr, *speedButton = nullptr, *muteButton = nullptr;
   QSpacerItem *gapBelowStage = nullptr;
   QSlider *volumeSlider = nullptr;
   QLabel *turboLabel = nullptr, *blockLabel = nullptr, *backdropCount = nullptr;
@@ -299,7 +310,7 @@ private:
   QPushButton *infoDial = nullptr;
   int infoNarrow = -1; // how it is arranged now
   void arrangeInfo(bool narrow);
-  QAction *undoAction = nullptr, *redoAction = nullptr, *turboAction = nullptr, *fpsAction = nullptr;
+  QAction *undoAction = nullptr, *redoAction = nullptr, *turboAction = nullptr;
   QListWidget *results = nullptr;
   QWidget *scriptSide = nullptr;
   QPushButton *scriptButton = nullptr;

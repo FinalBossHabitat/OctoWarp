@@ -138,11 +138,6 @@ QMenu *Editor::editMenu() {
     vm.opt.turbo = !vm.opt.turbo;
     refreshButtons();
   });
-  fpsAction = m->addAction("", this, [this] {
-    vm.opt.fps = vm.opt.fps == 60 ? 30 : 60;
-    clock.start(int(std::round(1000 / vm.opt.fps)));
-    refreshButtons();
-  });
   m->addAction(T("Change Username"), this, [this] {
     bool ok = false;
     auto name = askText(this, T("Change Username"), T("New username:"), vm.opt.username, &ok).trimmed();
@@ -797,6 +792,9 @@ void Editor::buildControls() {
   first->addWidget(turboLabel);
   first->addStretch();
   last->addStretch();
+  speedButton = add(last, "full", T("Speed and frames"), [this] { speedPopup(); });
+  speedButton->setIcon({});
+  makePiece(speedButton, "window-buttons/speed");
   fullButton = add(last, "full", T("Enter full screen mode"), [this] { setFullscreen(!fullscreen); });
   makePiece(fullButton, "window-buttons/full");
   orderLayout(last, "stage-buttons");

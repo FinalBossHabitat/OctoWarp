@@ -36,6 +36,7 @@ public:
   void stopAll();
   void setOwner(const void *owner, double volume, double pitch, double pan);
   void setPaused(bool on);
+  void setSpeed(double times); // of the sounds of a project, not of others
   void setMaster(double gain);
   void mix(float *out, int frames);
   bool active();
@@ -63,7 +64,7 @@ private:
   QElapsedTimer clock; // since sound was last mixed
   SDL_AudioStream *stream = nullptr;
   bool tried = false, paused = false;
-  double master = 1;
+  double master = 1, speed = 1;
   bool listening = false;
   std::vector<float> tap;
   int next = 1;

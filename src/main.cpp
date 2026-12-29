@@ -937,6 +937,72 @@ struct SelfTest {
     e.vm.stopAll();
     return ok;
   }
+  // Frame rate and speed: steps come as often as they should, and time passes as fast.
+  static bool speeds(Editor &e, const QString &shot) {
+    const int steps = e.position;
+    e.edit("test", e.current, [&] {
+      auto all = e.target()["blocks"].toObject();
+      all["fast0"] = Obj{{"opcode", "control_forever"}, {"next", QJsonValue::Null}, {"parent", QJsonValue::Null}, {"inputs", Obj{{"SUBSTACK", Arr{2, "fast1"}}}},
+                         {"fields", Obj()}, {"shadow", false}, {"topLevel", true}, {"x", 0}, {"y", 1500}};
+      all["fast1"] = Obj{{"opcode", "motion_turnright"}, {"next", QJsonValue::Null}, {"parent", "fast0"}, {"inputs", Obj{{"DEGREES", Arr{1, Arr{4, "0.1"}}}}},
+                         {"fields", Obj()}, {"shadow", false}, {"topLevel", false}};
+      e.target()["blocks"] = all;
+    });
+    const double fps = e.vm.opt.fps;
+    bool ok = check(e.vm.speed() == 1 && e.speedButton->isVisible() && e.speedButton->text() == "1×");
+    struct Try {
+      double rate, times;
+      int frames;
+    };
+    for (auto [rate, times, frames] : {Try{30, 1, 0}, {30, 1, 144}, {30, 1, 120}, {60, 1, 30}, {144, 1, 0}, {60, .5, 60}, {30, 8, 60}}) {
+      e.vm.stopAll();
+      auto t = e.vm.targetFor(e.current);
+      const double before = t->dir;
+      e.vm.setDirection(*t, 0);
+      e.vm.opt.fps = rate;
+      e.setFrames(frames);
+      e.setSpeed(times);
+      e.vm.runScript(t, "fast0");
+      const double from = e.vm.now();
+      e.pictures = 0;
+      e.sinceCount.start();
+      QElapsedTimer clock;
+      clock.start();
+      while (clock.elapsed() < 450) // the counter starts again after 500
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+      const double real = double(clock.nsecsElapsed()) / 1e6, made = t->dir / .1, wanted = rate * times * real / 1000;
+      const double seen = e.pictures, hoped = (frames ? qMin<double>(frames, 250) : rate * times) * real / 1000;
+      qInfo().noquote() << rate << "steps," << times << "times the speed," << frames << "frames:" << made << "steps of" << wanted << "and" << seen << "pictures of" << hoped;
+      // Slow computers may make fewer, but never more. The frames do not change the steps.
+      ok = ok && check(made > wanted * .5 && made < wanted * 1.1 + 2);
+      ok = ok && check(seen > hoped * .4 && seen < hoped * 1.1 + 2);
+      ok = ok && check(std::abs((e.vm.now() - from) / real - times) < times * .1);
+      e.vm.setDirection(*t, before);
+    }
+    ok = ok && check(e.speedButton->text() == "8×");
+    e.vm.stopAll();
+    // The same with the button at the stage.
+    e.speedButton->click();
+    QCoreApplication::processEvents();
+    auto popup = QApplication::activePopupWidget();
+    ok = ok && check(popup);
+    if (popup) {
+      for (const auto &name : {T("Playback speed") + " 2", T("Frames per second") + " 144"})
+        for (auto b : popup->findChildren<QPushButton *>())
+          if (b->accessibleName() == name)
+            b->click();
+      ok = ok && check(e.vm.speed() == 2 && e.frames == 144 && e.vm.opt.fps == 30);
+      popup->grab().save(shot + "-speedpopup.png");
+      popup->close();
+    }
+    e.grab().save(shot + "-speed.png");
+    e.vm.opt.fps = fps;
+    e.setFrames(0);
+    e.setSpeed(1);
+    while (e.position > steps)
+      e.undo();
+    return ok;
+  }
   static bool filming(Editor &e, const QString &shot) {
     // The graphics card, where there is one, films the same as the processor.
     auto plain = e.stage->picture({480, 360});
@@ -1072,6 +1138,8 @@ static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
     return 18;
   if (!SelfTest::gamepad(e, args[4]))
     return 19;
+  if (!SelfTest::speeds(e, args[4]))
+    return 22;
   if (!SelfTest::filming(e, args[4]))
     return 20;
   if (!SelfTest::importing(e))

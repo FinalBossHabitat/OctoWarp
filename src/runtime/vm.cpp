@@ -420,9 +420,9 @@ void VM::step() {
   redraw = false;
   QElapsedTimer timer;
   timer.start();
-  const double budget = 750 / qMax(1., opt.fps > 0 ? opt.fps : 60.);
+  const double budget = 750 / (qMax(1., opt.fps > 0 ? opt.fps : 60.) * pace);
   int active = 1;
-  while (!threads.empty() && active && double(timer.elapsed()) < budget &&
+  while (!threads.empty() && active && double(timer.nsecsElapsed()) / 1e6 < budget &&
          (opt.turbo || !redraw)) {
     active = 0;
     for (size_t i = 0; i < threads.size(); ++i) {
@@ -479,12 +479,18 @@ void VM::stopAll() {
   redraw = true;
 }
 double VM::now() const {
-  return (paused ? pausedAt : double(clock.nsecsElapsed()) / 1e6) - pausedTotal;
+  return (paused ? pausedAt : flow()) - pausedTotal;
+}
+void VM::setSpeed(double times) {
+  paceFrom = flow();
+  paceSince = double(clock.nsecsElapsed()) / 1e6;
+  pace = qBound(.1, times, 20.);
+  mixer.setSpeed(pace);
 }
 void VM::setPaused(bool on) {
   if (on == paused)
     return;
-  double t = double(clock.nsecsElapsed()) / 1e6;
+  double t = flow();
   if (on)
     pausedAt = t;
   else

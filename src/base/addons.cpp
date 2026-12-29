@@ -36,7 +36,7 @@ const QVector<AddonInfo> &addonList() {
       {"drag-drop", "Drop files", "Drop files on the window to add them.", {}},
       {"editor-compact", "Compact window", "Smaller bars, and buttons without names.", {}},
       {"editor-stage-left", "Stage on the left", "Puts the stage on the left side of the window.", {}},
-      {"window-buttons", "Choose window buttons", "Only the chosen buttons are shown. Turn this off to show all of them.", {{"advanced", "Advanced"}, {"help", "Help"}, {"full", "Full screen"}}},
+      {"window-buttons", "Choose window buttons", "Only the chosen buttons are shown. Turn this off to show all of them.", {{"advanced", "Advanced"}, {"help", "Help"}, {"speed", "Speed and frames"}, {"full", "Full screen"}}},
       {"pause", "Pause button", "Adds a pause button next to the green flag.", {}},
       {"mute-project", "Mute button", "Ctrl-click the green flag to mute the project.", {}},
       {"vol-slider", "Volume slider", "Adds a volume slider that appears when the mouse is on the speaker.", {{"defVol", "Starting volume", "", 0, 100}, {"always", "Always show"}}},
@@ -121,6 +121,7 @@ static const Korean texts{
     {"Puts the stage on the left side of the window.", "무대와 스프라이트 목록을 창 왼쪽에 놓습니다."},
     {"Choose window buttons", "창 버튼 고르기"},
     {"Full screen", "전체 화면"},
+    {"Speed and frames", "배속과 프레임"},
     {"Undo and redo", "되돌리기와 다시 실행"},
     {"Group and ungroup", "그룹과 그룹 해제"},
     {"Forward, backward, front and back", "앞뒤 순서 바꾸기"},
@@ -410,7 +411,7 @@ void resetPieces() {
 // those who ask for it.
 static const QVector<QPair<QString, int>> &modeParts() {
   static const QVector<QPair<QString, int>> list = {
-      {"window-buttons/full", 0}, {"paint-tools/brush", 0}, {"paint-tools/eraser", 0}, {"paint-tools/fill", 0}, {"paint-tools/line", 0},
+      {"window-buttons/full", 0}, {"window-buttons/speed", 0}, {"paint-tools/brush", 0}, {"paint-tools/eraser", 0}, {"paint-tools/fill", 0}, {"paint-tools/line", 0},
       {"paint-tools/circle", 0}, {"paint-tools/rect", 0}, {"paint-buttons/undo", 0}, {"sound-buttons/undo", 0}, {"sound-buttons/delete", 0},
       {"sound-buttons/volume", 0},
       // Scratch

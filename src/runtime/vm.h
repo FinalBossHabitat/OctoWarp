@@ -349,6 +349,9 @@ public:
   bool busy() const;
   void setPaused(bool on);
   bool isPaused() const { return paused; }
+  // How fast the time of the project passes, with its waits, timer and sounds.
+  void setSpeed(double times);
+  double speed() const { return pace; }
 
   ThreadP toggleScript(TargetP target, const QString &block);
   ThreadP runScript(TargetP target, const QString &block, bool report = false);
@@ -483,6 +486,8 @@ private:
   QSet<QString> keys;
   bool paused = false, micAsked = false;
   double pausedAt = 0, pausedTotal = 0, timerStart = 0;
+  double pace = 1, paceFrom = 0, paceSince = 0; // project time and real time at the last change
+  double flow() const { return paceFrom + (double(clock.nsecsElapsed()) / 1e6 - paceSince) * pace; }
   QElapsedTimer clock;
   int clones = 0, births = 0;
   std::unique_ptr<QPainter> penDevice;
