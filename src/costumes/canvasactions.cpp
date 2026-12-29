@@ -117,7 +117,7 @@ void PaintCanvas::restyleText() {
   for (int i : selected)
     if (auto &item = doc.items[i]; item.kind == VecItem::Text) {
       item.family = ui->family->currentData().toString();
-      item.bold = ui->bold->isChecked();
+      item.setBold(ui->bold->isChecked());
       item.italic = ui->italic->isChecked();
       if (item.align != ui->align) {
         // The words stay where they are.
@@ -524,7 +524,7 @@ void PaintCanvas::editText(QPointF at, int index) {
   auto settle = [this, e, now] {
     auto item = now;
     item.family = ui->family->currentData().toString();
-    item.bold = ui->bold->isChecked();
+    item.setBold(ui->bold->isChecked());
     item.italic = ui->italic->isChecked();
     item.align = ui->align;
     double size = std::sqrt(std::fabs(item.matrix.determinant())) * scale();
@@ -538,7 +538,7 @@ void PaintCanvas::editText(QPointF at, int index) {
     QStringList families = font.families();
     e->setStyleSheet(QString("QTextEdit{background:transparent;color:%1;border:0;padding:0;font-family:\"%2\";font-size:%3px;font-weight:%4;font-style:%5;}")
                          .arg(color.name(QColor::HexArgb), families.join("\",\"")).arg(font.pixelSize())
-                         .arg(item.bold ? "bold" : "normal", item.italic ? "italic" : "normal"));
+                         .arg(item.bold() ? "bold" : "normal", item.italic ? "italic" : "normal"));
     QTextCursor all(e->document());
     all.select(QTextCursor::Document);
     QTextBlockFormat lines;
@@ -572,7 +572,7 @@ void PaintCanvas::editText(QPointF at, int index) {
     auto i = now;
     i.text = text;
     i.family = ui->family->currentData().toString();
-    i.bold = ui->bold->isChecked();
+    i.setBold(ui->bold->isChecked());
     i.italic = ui->italic->isChecked();
     i.align = ui->align;
     if (index < 0)
@@ -581,7 +581,7 @@ void PaintCanvas::editText(QPointF at, int index) {
       return;
     if (index >= 0) {
       auto &old = doc.items[index];
-      if (i.text == old.text && i.family == old.family && i.bold == old.bold && i.italic == old.italic && i.align == old.align)
+      if (i.text == old.text && i.family == old.family && i.weight == old.weight && i.italic == old.italic && i.align == old.align)
         return;
       if (text.trimmed().isEmpty()) {
         doc.items.remove(index);

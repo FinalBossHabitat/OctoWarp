@@ -44,8 +44,9 @@ add_executable(octowarp WIN32
     src/editor/costumebatch.cpp src/editor/download.cpp src/editor/editor.cpp src/editor/extensionlibrary.cpp
     src/editor/fonts.cpp src/editor/gamepad.cpp src/editor/git.cpp src/editor/layout.cpp
     src/editor/projectdata.cpp src/editor/recorder.cpp src/editor/recovery.cpp src/editor/scriptlist.cpp src/editor/settings.cpp src/editor/sounds.cpp src/editor/tableeditor.cpp
-    src/editor/tilelist.cpp src/editor/variables.cpp src/editor/video.cpp)
+    src/editor/tilelist.cpp src/editor/update.cpp src/editor/variables.cpp src/editor/video.cpp)
 target_include_directories(octowarp PRIVATE src)
+set_source_files_properties(src/editor/update.cpp PROPERTIES COMPILE_DEFINITIONS OCTOWARP_VERSION="${PROJECT_VERSION}")
 # The headers of Qt take most of the time, so they are compiled only once.
 option(OCTOWARP_PRECOMPILE "Precompile the common headers" ON)
 if(OCTOWARP_PRECOMPILE)

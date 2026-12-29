@@ -6,6 +6,7 @@
 #include "editor/sounds.h"
 #include "stage/stage.h"
 #include "editor/tilelist.h"
+#include "editor/update.h"
 #include "blocks/workspace.h"
 
 // Visits every block; the callback returns true when it changed one.
@@ -25,6 +26,7 @@ public:
   void openFile(const QString &path);
   void openUrl(const QString &address);
   void offerRecovery(); // of work that was not saved before a crash
+  void lookForUpdate(bool asked); // asked: by the user, who wants an answer in any case
   bool saveTo(const QString &path);
   void edit(const QString &label, int uid, const std::function<void()> &fn);
   void undo();
@@ -185,6 +187,10 @@ private:
   void missingFontsDialog(bool opened);
   void downloadFont(const QString &name);
   QStringList missingFonts;
+  void offerUpdate(const Release &next);
+  void installUpdate(const Release &next);
+  Web updates;
+  Web::Job updateJob;
   void askUrl();
   QString projectFolder() const; // empty for a project in one file
   void versionsDialog();

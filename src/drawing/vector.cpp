@@ -4,32 +4,39 @@
 
 // ---------------------------------------------------------------- items
 
-QFont VecItem::font() const {
+QFont VecItem::font(bool *thicken) const {
   QFont f;
   auto own = scratchFamilies(family);
   f.setFamilies((own.isEmpty() ? fontFamilies(family) : own) + QStringList{"Noto Sans", "Segoe UI"});
   f.setHintingPreference(QFont::PreferNoHinting);
   f.setPixelSize(qMax(1, int(std::round(fontSize))));
-  f.setBold(bold);
+  bool fake = chooseWeight(f, weight);
+  if (thicken)
+    *thicken = fake;
   f.setItalic(italic);
   return f;
 }
 // Text is measured and drawn at one size and scaled, so that fractions of a
 // pixel in its size count.
 static constexpr int textUnit = 64;
-static QFont unitFont(const VecItem &i) {
-  auto f = i.font();
+static QFont unitFont(const VecItem &i, bool *thicken = nullptr) {
+  auto f = i.font(thicken);
   f.setPixelSize(textUnit);
   return f;
 }
 double VecItem::advance(const QString &line) const { return QFontMetricsF(unitFont(*this)).horizontalAdvance(line) * fontSize / textUnit; }
 QPainterPath VecItem::textPath() const {
   QPainterPath p;
-  auto f = unitFont(*this);
+  bool thicken = false;
+  auto f = unitFont(*this, &thicken);
   double k = fontSize / textUnit, y = 0;
   QFontMetricsF fm(f);
   for (auto &line : text.split('\n')) {
-    p.addText(align ? -fm.horizontalAdvance(line) * align / 2 : 0, y / k, f, line);
+    QPointF at(align ? -fm.horizontalAdvance(line) * align / 2 : 0, y / k);
+    if (thicken)
+      p.addPath(boldText(f, line).translated(at));
+    else
+      p.addText(at, f, line);
     y += lineHeight();
   }
   p.setFillRule(Qt::WindingFill);
@@ -133,24 +140,14 @@ void VecItem::paint(QPainter &p) const {
     p.setBrush(fill);
     p.drawPath(path);
   } else if (kind == Text) {
-    if (stroke.style() != Qt::NoPen || fill.gradient()) {
-      auto pen = stroke;
-      if (pen.style() != Qt::NoPen)
-        pen.setWidthF(pen.widthF() * std::sqrt(std::fabs(matrix.determinant())));
-      p.setPen(pen);
-      p.setBrush(fill);
-      p.drawPath(matrix.map(textPath()));
-    } else {
-      double k = fontSize / textUnit, y = 0;
-      p.setTransform(matrix, true);
-      p.scale(k, k);
-      p.setFont(unitFont(*this));
-      p.setPen(fill.color());
-      for (auto &line : text.split('\n')) {
-        p.drawText(QPointF(align ? -advance(line) / k * align / 2 : 0, y / k), line);
-        y += lineHeight();
-      }
-    }
+    // Always as shapes: QPainter's own text comes out darker at small sizes.
+    auto pen = stroke;
+    if (pen.style() != Qt::NoPen)
+      pen.setWidthF(pen.widthF() * std::sqrt(std::fabs(matrix.determinant())));
+    p.setPen(pen);
+    p.setBrush(fill);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.drawPath(matrix.map(textPath()));
   } else if (!picture.isNull()) {
     p.setTransform(matrix, true);
     p.setRenderHint(QPainter::SmoothPixmapTransform, !raw.contains("pixelated"));

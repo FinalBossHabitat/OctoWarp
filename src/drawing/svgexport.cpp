@@ -98,7 +98,7 @@ QByteArray VecDoc::write(QPointF &center, int decimals) const {
     } else if (i.kind == VecItem::Text) {
       body += QString("<text transform=\"%1\" font-family=\"%2\" font-size=\"%3\"%4%5%6%7 xml:space=\"preserve\">")
                   .arg(matrix(i.matrix), i.family.toHtmlEscaped(), svgNumber(i.fontSize), paint(i.fill, "fill"),
-                       i.bold ? " font-weight=\"bold\"" : "", i.italic ? " font-style=\"italic\"" : "", outline(i) + opacity);
+                       i.weight == 400 ? "" : i.weight == 700 ? " font-weight=\"bold\"" : QString(" font-weight=\"%1\"").arg(i.weight), i.italic ? " font-style=\"italic\"" : "", outline(i) + opacity);
       auto lines = i.text.split('\n');
       if (lines.size() == 1)
         body += i.text.toHtmlEscaped();

@@ -17,7 +17,8 @@ struct VecItem {
   QTransform matrix;
   QString text, family;
   double fontSize = 24, leading = 0; // distance of lines, 0 for the usual one
-  bool bold = false, italic = false;
+  int weight = 400; // as in CSS: 700 is bold
+  bool italic = false;
   int align = 0; // of text around its position: left, middle, right
   QString blend; // CSS name, empty for normal
   QPainterPath clip; // the only part that shows, empty for everything
@@ -31,7 +32,12 @@ struct VecItem {
   QRectF bounds() const;        // including the stroke
   void transform(const QTransform &t);
   void paint(QPainter &p) const;
-  QFont font() const;
+  bool bold() const { return weight >= 600; }
+  void setBold(bool on) {
+    if (on != bold())
+      weight = on ? 700 : 400;
+  }
+  QFont font(bool *thicken = nullptr) const; // thicken: whether the letters have to be made bold
   double lineHeight() const { return leading > 0 ? leading : fontSize * 1.2; }
   double advance(const QString &line) const;
   QPainterPath textPath() const; // before the transform

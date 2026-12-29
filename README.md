@@ -11,6 +11,8 @@ Get the newest version from [Releases](https://github.com/FinalBossHabitat/OctoW
 - **Windows:** unpack `OctoWarp-Windows.zip` and start `octowarp.exe` in it.
 - **Linux (x86-64):** make `OctoWarp-Linux-x86_64.AppImage` executable and start it. It needs glibc 2.39 or newer, such as Ubuntu 24.04, Fedora 40, Debian 13 or a current Arch.
 
+OctoWarp looks for a new version when it starts and offers to install it with one click. Settings > "Tell me about new versions" turns that off, and "Look for updates..." looks right away. To do so it asks GitHub for the newest release and sends nothing about you.
+
 ## Build and run
 
 Install CMake 3.20+, pkg-config, Qt 6.5+ development packages for Widgets, Concurrent, Network, SVG, QML and OpenGL, and the development files of libzip, SDL3, libsndfile, libvpx and Opus. Python 3 is used for tests and benchmarking. Text to Speech uses `espeak-ng` when it is installed.

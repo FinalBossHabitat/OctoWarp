@@ -9,7 +9,8 @@ struct Style {
   double fillOpacity = 1, strokeOpacity = 1, opacity = 1, width = 1, fontSize = 16, miter = 4;
   Qt::PenCapStyle cap = Qt::FlatCap;
   Qt::PenJoinStyle join = Qt::MiterJoin;
-  bool evenOdd = false, bold = false, italic = false, hidden = false;
+  bool evenOdd = false, italic = false, hidden = false;
+  int weight = 400;
   QString family = "Sans Serif", color = "#000", blend;
   int align = 0;
   QTransform m;
@@ -77,6 +78,19 @@ double length(const QString &s, double fallback = 0) {
   auto m = re.match(s);
   return m.hasMatch() ? m.captured(1).toDouble() : fallback;
 }
+// Words such as "bolder" depend on the weight around them.
+int weight(const QString &s, int around) {
+  if (s == "normal")
+    return 400;
+  if (s == "bold")
+    return 700;
+  if (s == "bolder")
+    return around < 350 ? 400 : around < 550 ? 700 : qMax(900, around);
+  if (s == "lighter")
+    return around < 550 ? qMin(100, around) : around < 750 ? 400 : 700;
+  double v = s.toDouble();
+  return v >= 1 && v <= 1000 ? int(v) : around;
+}
 struct Importer {
   QHash<QString, Gradient> gradients;
   QVector<VecItem> items;
@@ -100,7 +114,7 @@ struct Importer {
     if (has("fill-rule")) s.evenOdd = get("fill-rule") == "evenodd";
     if (has("font-size")) s.fontSize = length(get("font-size"), 16);
     if (has("font-family")) s.family = get("font-family").section(',', 0, 0).remove('"').remove('\'');
-    if (has("font-weight")) s.bold = get("font-weight") == "bold" || get("font-weight").toInt() >= 600;
+    if (has("font-weight")) s.weight = weight(get("font-weight"), s.weight);
     if (has("font-style")) s.italic = get("font-style") == "italic";
     if (has("mix-blend-mode")) s.blend = get("mix-blend-mode") == "normal" ? QString() : get("mix-blend-mode");
     if (has("text-anchor")) s.align = get("text-anchor") == "middle" ? 1 : get("text-anchor") == "end" ? 2 : 0;
@@ -219,7 +233,7 @@ struct Importer {
     i.kind = VecItem::Text;
     i.family = s.family;
     i.fontSize = s.fontSize;
-    i.bold = s.bold;
+    i.weight = s.weight;
     i.italic = s.italic;
     i.align = s.align;
     i.opacity = s.opacity;
@@ -256,7 +270,7 @@ struct Importer {
     if (t.isEmpty())
       return;
     auto alike = [](const Style &a, const Style &b) {
-      return a.fill == b.fill && a.stroke == b.stroke && a.fontSize == b.fontSize && a.bold == b.bold && a.italic == b.italic && a.family == b.family && a.fillOpacity == b.fillOpacity;
+      return a.fill == b.fill && a.stroke == b.stroke && a.fontSize == b.fontSize && a.weight == b.weight && a.italic == b.italic && a.family == b.family && a.fillOpacity == b.fillOpacity;
     };
     if (runs.isEmpty() || (!runs.last().text.isEmpty() && !alike(runs.last().s, s)))
       runs << Run{{}, penX, penY, s, false};
@@ -279,7 +293,7 @@ struct Importer {
     for (qsizetype i = 1; i < all.size() && block; ++i) {
       auto &r = all[i];
       block = r.starts && r.x == one.x && std::fabs(r.y - one.y - step * double(i)) < .01 &&
-              (r.text.isEmpty() || (r.s.fill == one.s.fill && r.s.stroke == one.s.stroke && r.s.fontSize == one.s.fontSize && r.s.bold == one.s.bold &&
+              (r.text.isEmpty() || (r.s.fill == one.s.fill && r.s.stroke == one.s.stroke && r.s.fontSize == one.s.fontSize && r.s.weight == one.s.weight &&
                                     r.s.italic == one.s.italic && r.s.family == one.s.family && r.s.width == one.s.width && r.s.align == one.s.align));
     }
     auto put = [&](const Run &r, const QString &text, int group) {

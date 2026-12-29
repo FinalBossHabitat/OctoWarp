@@ -8,6 +8,7 @@
 #include <SDL3/SDL_gamepad.h>
 #include <cmath>
 #include <source_location>
+#include <zip.h>
 #ifndef Q_OS_WIN
 #include <poll.h>
 #include <signal.h>
@@ -712,6 +713,57 @@ struct SelfTest {
     const std::pair yes(true, false), no(false, false);
     return on(-1, false) == yes && on(0, false) == no && on(1, false) == yes && on(3, false) == yes && on(1, true) == no;
   }
+  // Newer versions, and putting one in the place of the program.
+  static bool updating() {
+    auto about = [](const char *tag, const char *site = "https://github.com/FinalBossHabitat/OctoWarp/releases/download/x/a.zip") {
+      return QJsonDocument(Obj{{"tag_name", tag}, {"assets", Arr{Obj{{"name", "a.zip"}, {"browser_download_url", site}, {"digest", "sha256:00ff"}}}}}).toJson();
+    };
+    auto next = newerRelease(about("v1.0.10"), "1.0.9", "a.zip");
+    if (!check(next.version == "1.0.10" && next.sha256 == QByteArray("\0\xff", 2)) || !check(!newerRelease(about("v1.0.9"), "1.0.9", "a.zip").ok()) ||
+        !check(!newerRelease(about("v1.0.9"), "1.0.10", "a.zip").ok()) || !check(!newerRelease(about("v2.0"), "1.0.9", "b.zip").ok()) ||
+        !check(!newerRelease(about("v2.0", "https://example.com/a.zip"), "1.0.9", "a.zip").ok()) || !check(!newerRelease("{}", "1.0.9", "a.zip").ok()))
+      return false;
+    QTemporaryDir dir;
+    auto pack = [&](const QVector<std::pair<const char *, QByteArray>> &files) {
+      auto path = dir.filePath("new.zip");
+      auto z = zip_open(path.toUtf8(), ZIP_CREATE | ZIP_TRUNCATE, nullptr);
+      for (auto &[name, data] : files)
+        zip_file_add(z, name, zip_source_buffer(z, data.constData(), zip_uint64_t(data.size()), 0), 0);
+      zip_close(z);
+      QFile f(path);
+      return f.open(QFile::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    auto put = [&](const QString &name, const QByteArray &data) {
+      QFile f(dir.filePath("app/" + name));
+      return f.open(QFile::WriteOnly) && f.write(data) == data.size();
+    };
+    auto has = [&](const QString &name) {
+      QFile f(dir.filePath("app/" + name));
+      return f.open(QFile::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    QDir(dir.path()).mkpath("app/sub");
+    if (!check(put("a.exe", "old") && put("sub/b.dll", "old") && put("mine.sb3", "mine")))
+      return false;
+    auto app = dir.filePath("app");
+    installFolder(pack({{"OctoWarp/a.exe", "new"}, {"OctoWarp/sub/b.dll", "new"}, {"OctoWarp/more/c.dll", "new"}}), app);
+    if (!check(has("a.exe") == "new" && has("sub/b.dll") == "new" && has("more/c.dll") == "new" && has("mine.sb3") == "mine" && has("a.exe.octowarp-old") == "old"))
+      return false;
+    removeOldFiles(app);
+    if (!check(!QFile::exists(app + "/a.exe.octowarp-old") && !QFile::exists(app + "/sub/b.dll.octowarp-old")))
+      return false;
+    // What goes wrong leaves everything as it was.
+    for (auto &bad : {pack({{"OctoWarp/a.exe", "newer"}, {"OctoWarp/../../evil", "x"}}), pack({{"OctoWarp/a.exe", "newer"}, {"OctoWarp/more", "x"}, {"OctoWarp/more/c.dll/d", "x"}}), QByteArray("no zip")}) {
+      bool threw = false;
+      try {
+        installFolder(bad, app);
+      } catch (const QString &) {
+        threw = true;
+      }
+      if (!check(threw && has("a.exe") == "new" && has("more/c.dll") == "new" && !QFile::exists(dir.filePath("evil"))))
+        return false;
+    }
+    return check(QDir(app).entryList({"update-*"}, QDir::Dirs).isEmpty());
+  }
   // Searching sprites, numbers with the arrow keys, pictures of scripts and running blocks.
   static bool helpers(Editor &e, const QString &shot) {
     auto json = [&] { e.vm.flush(e.project); return e.project.json(); };
@@ -1210,7 +1262,22 @@ static bool scratchFontsWork() {
     if (!SelfTest::check(QFontInfo(i.font()).family() == family))
       return false;
   }
-  return true;
+  // Without bold letters of its own, a font gets thicker ones of the same width.
+  auto art = VecDoc::parse("<svg xmlns='http://www.w3.org/2000/svg'><g font-family='Sans Serif'><text>I</text><text font-weight='bolder'>I</text>"
+                           "<text font-weight='900'>I</text></g></svg>", {});
+  if (!SelfTest::check(art.items.size() == 3 && art.items[1].weight == 700 && art.items[2].weight == 900))
+    return false;
+  auto wide = [&](int k) { return art.items[k].textPath().boundingRect().width(); };
+  if (!SelfTest::check(wide(1) > wide(0) * 1.05 && art.items[1].advance("I") == art.items[0].advance("I")))
+    return false;
+  // A font from a file is not mistaken for another one with the same name.
+  QFile file(":/fonts/Handlee.ttf");
+  if (!SelfTest::check(file.open(QFile::ReadOnly)))
+    return false;
+  auto added = addFontData(file.readAll());
+  bool fine = added.title == "Handlee" && added.family.startsWith("OctoWarp ") && QFontInfo(QFont(added.family)).family() == added.family;
+  QFontDatabase::removeApplicationFont(added.id);
+  return SelfTest::check(fine);
 }
 static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
   if (!scratchFontsWork())
@@ -1251,6 +1318,8 @@ static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
     return 17;
   if (!SelfTest::upgrade())
     return 21;
+  if (!SelfTest::updating())
+    return 25;
   if (!SelfTest::helpers(e, args[4]))
     return 18;
   if (!SelfTest::gamepad(e, args[4]))
@@ -1389,6 +1458,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !mode.startsWith("--"))
       isWebAddress(args[1]) ? e.openUrl(args[1]) : e.openFile(args[1]);
     QTimer::singleShot(0, &e, &Editor::offerRecovery);
+    QTimer::singleShot(3000, &e, [&e] { e.lookForUpdate(false); });
     return app.exec();
   } catch (QString error) {
     qCritical().noquote() << error;

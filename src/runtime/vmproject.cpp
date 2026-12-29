@@ -144,8 +144,7 @@ void VM::load(const Project &project) {
     if (f["system"].toBool())
       continue;
     try {
-      int id = QFontDatabase::addApplicationFontFromData(assets->get(f["md5ext"].toString()));
-      auto family = QFontDatabase::applicationFontFamilies(id).value(0);
+      auto [id, family, title] = addFontData(assets->get(f["md5ext"].toString()));
       if (family.isEmpty())
         continue;
       fonts << id;

@@ -454,7 +454,7 @@ void PaintEditor::adopt(const VecItem &item) {
     QSignalBlocker quiet(family);
     lastFamily = item.family;
     listFonts();
-    bold->setChecked(item.bold);
+    bold->setChecked(item.bold());
     italic->setChecked(item.italic);
     align = item.align;
   }

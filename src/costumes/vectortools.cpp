@@ -434,14 +434,7 @@ void outlineText(QVector<VecItem> &items, const QSet<int> &selected) {
     auto &item = items[i];
     if (item.kind != VecItem::Text)
       continue;
-    QPainterPath p;
-    p.setFillRule(Qt::WindingFill);
-    double y = 0;
-    for (auto &line : item.text.split('\n')) {
-      p.addText(-QFontMetricsF(item.font()).horizontalAdvance(line) * item.align / 2, y, item.font(), line);
-      y += item.fontSize * 1.2;
-    }
-    item.path = item.matrix.map(p);
+    item.path = item.matrix.map(item.textPath());
     item.path.setFillRule(Qt::WindingFill);
     item.matrix = {};
     item.kind = VecItem::Path;

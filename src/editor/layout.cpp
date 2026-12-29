@@ -102,6 +102,11 @@ QMenu *Editor::settingsMenu() {
   }
   m->addSeparator();
   m->addAction(T("Size, scrolling and graphics..."), this, &Editor::preferencesDialog);
+  m->addSeparator();
+  m->addAction(T("Look for updates..."), this, [this] { lookForUpdate(true); });
+  auto tell = m->addAction(T("Tell me about new versions"), this, [this](bool on) { settings.setValue("lookForUpdates", on); });
+  tell->setCheckable(true);
+  tell->setChecked(settings.value("lookForUpdates", true).toBool());
   return m;
 }
 QMenu *Editor::fileMenu() {

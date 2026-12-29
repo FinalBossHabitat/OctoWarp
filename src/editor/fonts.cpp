@@ -11,14 +11,13 @@
 void Editor::storeFont(const QByteArray &data, QString format, const QString &as) {
   if (data.size() > 64 * 1024 * 1024)
     throw QString(T("The file is too large."));
-  int id = QFontDatabase::addApplicationFontFromData(data);
-  auto family = QFontDatabase::applicationFontFamilies(id).value(0);
+  auto [id, family, title] = addFontData(data);
   if (family.isEmpty())
     throw QString(T("This font could not be read."));
   vm.fonts << id;
   auto list = project.root["customFonts"].toArray();
   static const QRegularExpression odd("[^\\w \\-]", QRegularExpression::UseUnicodePropertiesOption);
-  auto name = as.isEmpty() ? QString(family).remove(odd).trimmed() : as;
+  auto name = as.isEmpty() ? QString(title).remove(odd).trimmed() : as;
   if (name.isEmpty())
     name = "Font";
   format = format.toLower();
