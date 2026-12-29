@@ -78,7 +78,7 @@ private:
   void convert();
   void toolAction(const QString &what);
   QToolButton *action(QBoxLayout *to, const QString &icon, const QString &label,
-                      std::function<void()> fn, bool vectorOnly = false);
+                      std::function<void()> fn);
   PaintCanvas *canvas;
   QWidget *content;
   QLabel *empty;
@@ -87,7 +87,6 @@ private:
   QSpinBox *width;
   QWidget *strokeBox;
   QMap<QString, QToolButton *> tools;
-  QVector<QToolButton *> vectorOnly;
   struct Later {
     QWidget *widget;
     std::function<bool()> when;

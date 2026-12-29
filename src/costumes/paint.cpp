@@ -12,8 +12,7 @@ static void mark(const QString &key, std::initializer_list<QWidget *> all) {
 }
 
 QToolButton *PaintEditor::action(QBoxLayout *to, const QString &icon,
-                                 const QString &label, std::function<void()> fn,
-                                 bool vector) {
+                                 const QString &label, std::function<void()> fn) {
   auto b = new QToolButton;
   b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
   b->setText(label);
@@ -22,8 +21,6 @@ QToolButton *PaintEditor::action(QBoxLayout *to, const QString &icon,
   b->setAccessibleName(label);
   connect(b, &QToolButton::clicked, this, fn);
   icons[b] = icon;
-  if (vector)
-    vectorOnly << b;
   to->addWidget(b);
   return b;
 }
@@ -48,7 +45,7 @@ void PaintEditor::buildCommands(QVBoxLayout *l) {
     f->setFixedSize(1, 42);
     f->setStyleSheet("background:rgba(128,128,128,0.35);");
     l->addWidget(f);
-    room->setProperty("wideOnly", true);
+    room->setProperty("wideOnly", !when);
     room->setProperty("rowKey", "paint-buttons/" + key);
     room->setProperty("line", true);
     to->addWidget(room);
@@ -73,17 +70,17 @@ void PaintEditor::buildCommands(QVBoxLayout *l) {
   }
   if (button("group")) {
     divider(one, "group", [many, grouped] { return many() || grouped(); });
-    auto b1 = action(one, "group", T("Group"), [this] { canvas->group(); }, true);
-    auto b2 = action(one, "ungroup", T("Ungroup"), [this] { canvas->ungroup(); }, true);
+    auto b1 = action(one, "group", T("Group"), [this] { canvas->group(); });
+    auto b2 = action(one, "ungroup", T("Ungroup"), [this] { canvas->ungroup(); });
     mark("group", {b1, b2});
     later << Later{b1, many} << Later{b2, grouped};
   }
   if (button("order")) {
     divider(one, "order", shapes);
-    auto b1 = action(one, "forward", T("Forward"), [this] { canvas->reorder(1); }, true);
-    auto b2 = action(one, "backward", T("Backward"), [this] { canvas->reorder(-1); }, true);
-    auto b3 = action(one, "front", T("Front"), [this] { canvas->reorder(2); }, true);
-    auto b4 = action(one, "back", T("Back"), [this] { canvas->reorder(-2); }, true);
+    auto b1 = action(one, "forward", T("Forward"), [this] { canvas->reorder(1); });
+    auto b2 = action(one, "backward", T("Backward"), [this] { canvas->reorder(-1); });
+    auto b3 = action(one, "front", T("Front"), [this] { canvas->reorder(2); });
+    auto b4 = action(one, "back", T("Back"), [this] { canvas->reorder(-2); });
     mark("order", {b1, b2, b3, b4});
     for (auto b : {b1, b2, b3, b4})
       later << Later{b, shapes};
@@ -388,6 +385,8 @@ void PaintEditor::compact() {
   compactTools(this, tight);
   followSelection();
 }
+// Nothing else may show or hide these: showing one can resize the editor, and
+// hiding it in the middle of that would leave it on the screen.
 void PaintEditor::followSelection() {
   for (auto &l : later)
     if (bool on = arranging() || l.when(); on == l.widget->isHidden())
@@ -870,8 +869,6 @@ void PaintEditor::setTool(const QString &t) {
 }
 void PaintEditor::refresh() {
   bool v = canvas->vector;
-  for (auto b : vectorOnly)
-    b->setVisible(v);
   for (auto key : {"reshape", "pen"})
     tools[key]->setVisible(v && pieceShown(QString("paint-tools/") + key));
   if (layers)
