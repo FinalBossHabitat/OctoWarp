@@ -357,21 +357,16 @@ void VM::drawTarget(QPainter &p, Target &t, double scale, double lerp, bool plai
     blendImage(p, *l.image, l.blend);
   p.restore();
 }
-// Hands over everything on the stage from back to front.
+// Hands over everything on the stage from back to front. The picture of the
+// pen comes without an image.
 void VM::eachLook(double scale, double lerp, const std::function<void(const Look &)> &draw) {
   for (size_t i = 0; i < order.size(); ++i) {
     auto &t = *order[i];
     Look l;
     if (t.visible && t.fx[FxGhost] < 100 && look(t, scale, lerp, false, true, l))
       draw(l);
-    if (!i && penUsed) {
-      endPen();
-      l = {};
-      l.image = &penLayer;
-      l.fleeting = true;
-      l.place.scale(double(opt.width) / penLayer.width(), double(opt.height) / penLayer.height());
-      draw(l);
-    }
+    if (!i && penUsed)
+      draw({});
   }
 }
 void VM::paint(QPainter &p, double scale, double lerp) {
@@ -380,10 +375,8 @@ void VM::paint(QPainter &p, double scale, double lerp) {
     auto &t = *order[i];
     if (t.visible && t.fx[FxGhost] < 100)
       drawTarget(p, t, scale, lerp);
-    if (!i && penUsed) {
-      endPen();
-      p.drawImage(QRectF(0, 0, opt.width, opt.height), penLayer);
-    }
+    if (!i && penUsed)
+      drawPen(p, QRectF(0, 0, opt.width, opt.height));
   }
 }
 QImage VM::snapshot(double scale) {
@@ -583,10 +576,8 @@ bool VM::touchingColor(Target &t, QRgb color, const QRgb *mask) {
         if (o.stage() || extent(o).translated(spot(*this, o)).intersects(r))
           drawTarget(p, o, 1);
       }
-      if (!i && penUsed) {
-        endPen();
-        p.drawImage(QRectF(0, 0, opt.width, opt.height), penLayer);
-      }
+      if (!i && penUsed)
+        drawPen(p, area);
     }
   }
   auto close = [](QRgb a, QRgb b) {
@@ -630,7 +621,8 @@ void Pen::setColor(QColor c) {
   bright = v * 100;
   alpha = 100 - a * 100;
 }
-QPainter &VM::penPainter() {
+// Makes sure that the layer has the right size.
+void VM::penSurface() {
   QSize want(int(std::ceil(opt.width * penScale)),
              int(std::ceil(opt.height * penScale)));
   if (penLayer.size() != want) {
@@ -644,42 +636,128 @@ QPainter &VM::penPainter() {
     }
     penLayer = next;
   }
+  penUsed = true;
+  penWiped = false;
+}
+QPainter &VM::penPainter() {
+  penSurface();
   if (!penDevice) {
     penDevice = std::make_unique<QPainter>(&penLayer);
     penDevice->setRenderHints(QPainter::Antialiasing |
                               QPainter::SmoothPixmapTransform);
     penDevice->scale(penScale, penScale);
   }
-  penUsed = true;
   return *penDevice;
 }
 void VM::setPenScale(double scale) {
   if (scale == penScale)
     return;
   penScale = scale;
-  if (penUsed)
-    penPainter();
+  if (penUsed && !penCard)
+    penSurface();
 }
 void VM::endPen() { penDevice.reset(); }
+void VM::usePenCard(PenCard *card) {
+  endPen();
+  penCard = card;
+  penLines.clear();
+  penStamps.clear();
+}
 void VM::penClear() {
   penDevice.reset();
   penLayer = {};
+  penLines.clear();
+  penStamps.clear();
+  penWiped = true;
   penUsed = false;
 }
+void VM::drawPen(QPainter &p, const QRectF &area) {
+  endPen();
+  QRectF all(0, 0, opt.width, opt.height), part = area.intersected(all);
+  if (part.isEmpty())
+    return;
+  auto img = penCard ? penCard->readPen(part) : penLayer;
+  if (img.isNull())
+    return;
+  if (!penCard)
+    part = all;
+  // Enlarged pixels stay square, like in Scratch.
+  auto hints = p.renderHints();
+  if (p.transform().mapRect(part).width() > img.width() * 1.01)
+    p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+  p.drawImage(part, img);
+  p.setRenderHints(QPainter::SmoothPixmapTransform, hints & QPainter::SmoothPixmapTransform);
+}
+// A line with round ends as Scratch and TurboWarp draw it: full inside and
+// fading over one pixel at the edge. GpuStage has the same formula.
+static void drawLine(QImage &img, QPointF a, QPointF b, double size, QRgb color) {
+  auto d = b - a;
+  double len = std::hypot(d.x(), d.y()), reach = (size + 1) / 2, square = qMax(len * len, 1e-9);
+  double low = qMin(a.x(), b.x()) - reach, high = qMax(a.x(), b.x()) + reach;
+  int top = int(qBound(0., std::floor(qMin(a.y(), b.y()) - reach), double(img.height())));
+  int end = int(qBound(0., std::ceil(qMax(a.y(), b.y()) + reach), double(img.height())));
+  for (int y = top; y < end; ++y) {
+    double left = low, right = high, dy = y + .5 - a.y();
+    if (std::fabs(d.y()) > 1e-6) { // only the part of the row near the line
+      double mid = a.x() + dy * d.x() / d.y(), side = reach * len / std::fabs(d.y());
+      left = qMax(left, mid - side);
+      right = qMin(right, mid + side);
+    }
+    int from = int(qBound(0., std::floor(left), double(img.width()))), to = int(qBound(0., std::ceil(right), double(img.width())));
+    auto row = reinterpret_cast<QRgb *>(img.scanLine(y));
+    for (int x = from; x < to; ++x) {
+      double dx = x + .5 - a.x(), along = qBound(0., (dx * d.x() + dy * d.y()) / square, 1.);
+      double cover = qMin(reach - std::hypot(dx - d.x() * along, dy - d.y() * along), 1.);
+      if (cover <= 0)
+        continue;
+      auto c = qPremultiply(qRgba(qRed(color), qGreen(color), qBlue(color), int(std::round(qAlpha(color) * cover))));
+      int rest = 255 - qAlpha(c);
+      auto mix = [rest](int over, int under) { return qMin(255, over + (under * rest + 127) / 255); };
+      auto o = row[x];
+      row[x] = rest ? qRgba(mix(qRed(c), qRed(o)), mix(qGreen(c), qGreen(o)), mix(qBlue(c), qBlue(o)), mix(qAlpha(c), qAlpha(o))) : c;
+    }
+  }
+}
 void VM::penLine(Target &t, double x0, double y0, double x1, double y1) {
-  auto &p = penPainter();
   double w = opt.width / 2., h = opt.height / 2.;
-  // Odd one and three pixel lines sit on pixel centres, like Scratch.
-  double off = t.pen.size == 1 || t.pen.size == 3 ? .5 : 0;
-  p.setPen(QPen(t.pen.color(), t.pen.size, Qt::SolidLine, Qt::RoundCap));
-  QPointF a(w + x0 + off, h - y0 + off), b(w + x1 + off, h - y1 + off);
-  if (a == b)
-    p.drawPoint(a);
-  else
-    p.drawLine(a, b);
+  double size = t.pen.size > 0 ? t.pen.size : 1;
+  // Lines that are one or three pixels wide sit on pixel centres, up and to
+  // the right, like in Scratch.
+  double off = size == 1 || size == 3 ? .5 : 0;
+  QPointF a(w + x0 + off, h - y0 - off), b(w + x1 + off, h - y1 - off);
+  if (!std::isfinite(a.x() + a.y() + b.x() + b.y() + size))
+    return;
+  auto color = t.pen.color().rgba();
+  if (penCard) {
+    penUsed = true;
+    penLines.push_back({float(a.x()), float(a.y()), float(b.x()), float(b.y()), float(size), color});
+    if (penLines.size() >= 32768) // while the stage is hidden nobody else fetches them
+      penCard->flushPen();
+    return;
+  }
+  endPen();
+  penSurface();
+  drawLine(penLayer, a * penScale, b * penScale, size * penScale, color);
 }
 void VM::penStamp(Target &t) {
   if (t.stage())
     return;
-  drawTarget(penPainter(), t, penScale);
+  if (!penCard) {
+    drawTarget(penPainter(), t, penScale);
+    return;
+  }
+  PenStamp s;
+  if (!look(t, penScale, 1, false, true, s.look) || s.look.opacity <= 0)
+    return;
+  s.after = penLines.size();
+  s.image = *s.look.image;
+  s.look.fleeting |= t.words(); // the same text is rarely stamped for long
+  s.plain = !s.look.fx;
+  std::copy(t.fx, t.fx + FxCount, s.fx);
+  if (s.look.vfx)
+    s.vfx = std::make_shared<Vfx>(*s.look.vfx);
+  penUsed = true;
+  penStamps.push_back(std::move(s));
+  if (penStamps.size() >= 1024)
+    penCard->flushPen();
 }

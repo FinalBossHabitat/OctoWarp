@@ -60,7 +60,9 @@ if(MSVC)
   target_compile_options(octowarp PRIVATE /utf-8 /Zc:__cplusplus /permissive- /bigobj)
 endif()
 qt_add_resources(octowarp assets PREFIX "/" BASE resources
-  FILES resources/check.svg resources/down.svg resources/addons.json)
+  FILES resources/check.svg resources/down.svg resources/addons.json
+    resources/fonts/OctoWarpSans.ttf resources/fonts/SourceSerifPro.otf resources/fonts/Handlee.ttf resources/fonts/Knewave.ttf
+    resources/fonts/Griffy.ttf resources/fonts/Grand9KPixel.ttf resources/fonts/ScratchSavers.ttf)
 target_link_libraries(octowarp PRIVATE Qt6::Widgets Qt6::Concurrent Qt6::Network Qt6::Svg Qt6::Qml Qt6::OpenGL Qt6::OpenGLWidgets
   PkgConfig::ZIP PkgConfig::SDL PkgConfig::SNDFILE PkgConfig::VPX PkgConfig::OPUS)
 install(TARGETS octowarp)

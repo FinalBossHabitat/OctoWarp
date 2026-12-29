@@ -1,5 +1,6 @@
 #include "editor/editor.h"
 #include "base/addons.h"
+#include "drawing/fonts.h"
 #include "editor/download.h"
 #include "project/folder.h"
 #include "project/merge.h"
@@ -1003,6 +1004,109 @@ struct SelfTest {
       e.undo();
     return ok;
   }
+  // Lines are as wide as in Scratch, and the same with and without the graphics card.
+  static bool pens(Editor &e, const QString &shot) {
+    auto &vm = e.vm;
+    auto t = vm.targetFor(e.current);
+    if (!check(t && !t->stage()))
+      return false;
+    const auto before = t->pen;
+    auto draw = [&](bool stamp) {
+      vm.penClear();
+      t->pen = {};
+      t->pen.setColor(Qt::red);
+      double y = 150;
+      for (double size : {1., 2., 3., 5., 10., 20.}) {
+        t->pen.size = size;
+        vm.penLine(*t, -200, y, -100, y);
+        y -= 25;
+      }
+      t->pen.size = 6;
+      vm.penLine(*t, -80, 150, 40, 20);
+      vm.penLine(*t, 100, 100, 100, 100);
+      t->pen.setColor(QColor(0, 0, 255, 128));
+      vm.penLine(*t, -80, 20, 40, 150);
+      if (stamp)
+        vm.penStamp(*t);
+      t->pen.size = 9;
+      vm.penLine(*t, -30, 0, 30, 0); // over the stamp
+    };
+    auto layer = [&] {
+      QImage out(480, 360, QImage::Format_ARGB32_Premultiplied);
+      out.fill(Qt::transparent);
+      QPainter p(&out);
+      vm.drawPen(p, QRectF(0, 0, 480, 360));
+      return out;
+    };
+    auto wide = [](const QImage &img) {
+      bool ok = true;
+      int middle = 30;
+      for (double size : {1., 2., 3., 5., 10., 20.}) {
+        double sum = 0;
+        for (int y = middle - 12; y < middle + 12; ++y)
+          sum += qAlpha(img.pixel(90, y)) / 255.;
+        ok = ok && check(std::abs(sum - size) < .05);
+        middle += 25;
+      }
+      // One pixel, right above the position.
+      return ok && check(img.pixel(90, 29) == qRgb(255, 0, 0) && !qAlpha(img.pixel(90, 28)) && !qAlpha(img.pixel(90, 30)));
+    };
+    auto apart = [](const QImage &a, const QImage &b) {
+      double sum = 0;
+      for (int y = 0; y < 360; ++y)
+        for (int x = 0; x < 480; ++x)
+          sum += std::abs(qAlpha(a.pixel(x, y)) - qAlpha(b.pixel(x, y))) + std::abs(qRed(a.pixel(x, y)) - qRed(b.pixel(x, y))) + std::abs(qBlue(a.pixel(x, y)) - qBlue(b.pixel(x, y)));
+      return sum / (480. * 360);
+    };
+    const bool fine = vm.finePen, hq = vm.opt.hqPen;
+    vm.finePen = vm.opt.hqPen = false;
+    vm.setPenScale(1);
+    std::vector<QImage> without;
+    for (double scale : {2., 1.}) { // as on a large screen, and as in Scratch
+      vm.setPenScale(scale);
+      draw(false);
+      without.push_back(layer());
+    }
+    bool ok = wide(without[1]);
+    draw(true);
+    auto plain = layer();
+    plain.save(shot + "-pen.png");
+    e.stage->useGpu(true, true);
+    for (int i = 0; i < 20; ++i) {
+      QCoreApplication::processEvents();
+      QThread::msleep(10);
+    }
+    if (vm.penCard) {
+      ok = ok && check(apart(plain, layer()) < .01); // it took over what was there
+      std::vector<double> differences;
+      QImage drawn;
+      for (double scale : {2., 1.}) {
+        vm.setPenScale(scale);
+        draw(false);
+        drawn = layer();
+        differences.push_back(apart(without[differences.size()], drawn));
+      }
+      ok = ok && wide(drawn);
+      draw(true);
+      drawn = layer();
+      drawn.save(shot + "-pencard.png");
+      differences.push_back(apart(plain, drawn));
+      qInfo() << "Pen with" << e.stage->card() << "differences" << differences;
+      // The edges of costumes are smoothed in another way.
+      ok = ok && check(differences[0] < .1 && differences[1] < .1 && differences[2] < 3);
+      ok = ok && check(vm.touchingColor(*t, qRgb(255, 0, 0)) == [&] {
+        e.stage->useGpu(false); // and the processor takes it back
+        return vm.touchingColor(*t, qRgb(255, 0, 0));
+      }());
+      ok = ok && check(!vm.penCard && apart(drawn, layer()) < .01);
+    }
+    e.stage->useGpu(false);
+    vm.penClear();
+    vm.finePen = fine;
+    vm.opt.hqPen = hq;
+    t->pen = before;
+    return ok;
+  }
   static bool filming(Editor &e, const QString &shot) {
     // The graphics card, where there is one, films the same as the processor.
     auto plain = e.stage->picture({480, 360});
@@ -1097,7 +1201,20 @@ struct SelfTest {
     return e.target()["costumes"].toArray() == before;
   }
 };
+// The names Scratch knows show the fonts that come with the program.
+static bool scratchFontsWork() {
+  VecItem i;
+  for (auto [name, family] : {std::pair{"Sans Serif", "OctoWarp Sans"}, {"Serif", "Source Serif Pro"}, {"Handwriting", "Handlee"}, {"Marker", "Knewave"},
+                              {"Curly", "Griffy"}, {"Pixel", "Grand9K Pixel"}, {"Scratch", "Scratch Savers"}}) {
+    i.family = name;
+    if (!SelfTest::check(QFontInfo(i.font()).family() == family))
+      return false;
+  }
+  return true;
+}
 static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
+  if (!scratchFontsWork())
+    return 24;
   e.load(args[2] == "demo" ? Project::demo() : Project::open(args[2]), "Test");
   e.show();
   app.processEvents();
@@ -1140,6 +1257,8 @@ static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
     return 19;
   if (!SelfTest::speeds(e, args[4]))
     return 22;
+  if (!SelfTest::pens(e, args[4]))
+    return 23;
   if (!SelfTest::filming(e, args[4]))
     return 20;
   if (!SelfTest::importing(e))
@@ -1217,6 +1336,7 @@ int main(int argc, char **argv) {
   setWheelSpeed(1);
   app.setApplicationName("OctoWarp");
   app.setStyle("Fusion");
+  loadScratchFonts();
   app.setWindowIcon(icon("logo", {}, 64));
   StandardTexts texts;
   app.installTranslator(&texts);

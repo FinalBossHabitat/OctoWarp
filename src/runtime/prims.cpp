@@ -175,7 +175,7 @@ void legacyPen(Pen &p, double shade) {
   p.hue = hue;
 }
 void penSize(Ctx &c, double v) {
-  c.t.pen.size = c.vm.opt.removeLimits ? qMax(0., v) : qBound(1., v, 1200.);
+  c.t.pen.size = c.vm.opt.removeLimits || c.vm.opt.hqPen ? qMax(0., v) : qBound(1., v, 1200.);
 }
 double beats(Ctx &c, const Value &v) {
   double b = v.num();

@@ -20,21 +20,13 @@ static QColor cssColor(const QString &s) {
   return c.isValid() ? c : QColor(Qt::black);
 }
 static QFont cssFont(const QString &list) {
-  static const QHash<QString, QStringList> own = {
-      {"Handwriting", {"Handlee", "Comic Neue", "Segoe Print"}}, {"Marker", {"Knewave", "Permanent Marker"}},
-      {"Curly", {"Griffy"}}, {"Pixel", {"Grand9K Pixel", "Silkscreen", "Press Start 2P"}},
-      {"Scratch", {"Scratch"}}};
   QStringList names;
   for (auto name : list.split(',')) {
     name = name.trimmed().remove('"').remove('\'');
-    if (name.compare("sans serif", Qt::CaseInsensitive) == 0 || name.compare("sans-serif", Qt::CaseInsensitive) == 0)
-      names << "Noto Sans" << "Segoe UI" << "sans-serif";
-    else if (name.compare("serif", Qt::CaseInsensitive) == 0)
-      names << "Noto Serif" << "Times New Roman" << "serif";
-    else if (own.contains(name))
-      names << name << own.value(name);
-    else
-      names << fontFamilies(name);
+    if (name.compare("sans-serif", Qt::CaseInsensitive) == 0)
+      name = "Sans Serif";
+    auto own = scratchFamilies(name);
+    names << (own.isEmpty() ? fontFamilies(name) : own);
   }
   names << "sans-serif";
   QFont f;

@@ -318,6 +318,28 @@ struct RuntimeOptions {
   QString username;
 };
 
+// What the pen drew since the graphics card last looked, in stage pixels with y down.
+struct PenLine {
+  float x0, y0, x1, y1, size;
+  QRgb color; // not premultiplied
+};
+struct PenStamp {
+  size_t after; // the number of lines that come before it
+  Look look;    // its pointers belong to the members below
+  QImage image;
+  bool plain;   // without Scratch's effects
+  double fx[FxCount];
+  std::shared_ptr<Vfx> vfx;
+};
+// Keeps the picture of the pen on the graphics card.
+class PenCard {
+public:
+  virtual ~PenCard() = default;
+  virtual void flushPen() = 0; // draws what waits in penLines and penStamps
+  // The pixels of at least that part of the stage; area becomes what they cover.
+  virtual QImage readPen(QRectF &area) = 0;
+};
+
 class ExtensionHost {
 public:
   virtual ~ExtensionHost() = default;
@@ -413,6 +435,7 @@ public:
   void penClear();
   void penStamp(Target &t);
   void setPenScale(double scale);
+  void drawPen(QPainter &p, const QRectF &area); // that part of the stage
   QImage snapshot(double scale = 1);
 
   Value monitorValue(const Monitor &m, bool *ok = nullptr);
@@ -450,9 +473,14 @@ public:
   QString storageDir;          // empty keeps stored values in memory
   QHash<QString, QJsonObject> stored;
   double tempo = 60, counter = 0;
+  // The pen draws into penLayer, or on the graphics card while there is a penCard.
+  void usePenCard(PenCard *card);
   QImage penLayer;
   double penScale = 1;
-  bool penUsed = false;
+  bool penUsed = false, penWiped = false; // wiped: the card has to clear its picture first
+  PenCard *penCard = nullptr;
+  std::vector<PenLine> penLines;
+  std::vector<PenStamp> penStamps;
   double loudness();
 
 signals:
@@ -471,6 +499,7 @@ private:
   void stepThread(Thread &th);
   void execute(Thread &th);
   void finish(Thread &th);
+  void penSurface();
   QPainter &penPainter();
   void endPen();
   UnitP unitOf(Sprite &s);

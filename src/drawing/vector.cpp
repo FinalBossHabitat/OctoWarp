@@ -5,17 +5,9 @@
 // ---------------------------------------------------------------- items
 
 QFont VecItem::font() const {
-  static const QHash<QString, QStringList> fonts = {
-      {"Sans Serif", {"Noto Sans", "Segoe UI", "Helvetica", "Arial"}},
-      {"Serif", {"Noto Serif", "Source Serif Pro", "Times New Roman"}},
-      {"Handwriting", {"Handlee", "Comic Neue", "Segoe Print", "Z003"}},
-      {"Marker", {"Knewave", "Permanent Marker", "Noto Sans"}},
-      {"Curly", {"Griffy", "Z003", "Noto Serif"}},
-      {"Pixel", {"Grand9K Pixel", "Noto Sans Mono"}},
-      {"Scratch", {"Scratch", "Noto Sans"}}};
   QFont f;
-  auto own = fonts.constFind(family);
-  f.setFamilies(own != fonts.constEnd() ? *own : fontFamilies(family) + QStringList{"Noto Sans", "Segoe UI"});
+  auto own = scratchFamilies(family);
+  f.setFamilies((own.isEmpty() ? fontFamilies(family) : own) + QStringList{"Noto Sans", "Segoe UI"});
   f.setHintingPreference(QFont::PreferNoHinting);
   f.setPixelSize(qMax(1, int(std::round(fontSize))));
   f.setBold(bold);

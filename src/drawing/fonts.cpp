@@ -63,6 +63,26 @@ QStringList cousins(const QString &name) {
 }
 } // namespace
 
+static const QHash<QString, QStringList> &scratchFonts() {
+  static const QHash<QString, QStringList> all{
+      {"sans serif", {"OctoWarp Sans", "Noto Sans", "Segoe UI", "Helvetica", "Arial"}},
+      {"serif", {"Source Serif Pro", "Noto Serif", "Times New Roman"}},
+      {"handwriting", {"Handlee", "Comic Neue", "Segoe Print"}},
+      {"marker", {"Knewave", "Permanent Marker"}},
+      {"curly", {"Griffy"}},
+      {"pixel", {"Grand9K Pixel"}},
+      {"scratch", {"Scratch Savers"}}};
+  return all;
+}
+void loadScratchFonts() {
+  for (auto file : {"OctoWarpSans.ttf", "SourceSerifPro.otf", "Handlee.ttf", "Knewave.ttf", "Griffy.ttf", "Grand9KPixel.ttf", "ScratchSavers.ttf"})
+    QFontDatabase::addApplicationFont(QString(":/fonts/") + file);
+  // For drawings that Qt paints by itself.
+  for (auto name : {"Sans Serif", "Serif", "Handwriting", "Marker", "Curly", "Pixel", "Scratch"})
+    QFont::insertSubstitutions(name, scratchFamilies(name));
+}
+QStringList scratchFamilies(const QString &name) { return scratchFonts().value(name.toLower()); }
+
 void useProjectFont(const QString &name, const QString &family, const QString &fallback) {
   QWriteLocker l(&lock);
   named()[name.toLower()] = {family, fallback};

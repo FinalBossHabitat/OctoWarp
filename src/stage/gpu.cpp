@@ -1,6 +1,8 @@
 #include "stage/gpu.h"
 #include <QOpenGLContext>
 #include <QPainter>
+#include <cmath>
+#include <cstddef>
 
 GpuStage::GpuStage(VM &v, QWidget *parent, Paint fn) : QOpenGLWidget(parent), vm(v), above(std::move(fn)) {
   setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -11,13 +13,26 @@ void GpuStage::clean() {
   if (!context())
     return;
   makeCurrent();
+  if (vm.penCard == this) { // the processor goes on with the picture of the pen
+    if (works && vm.penUsed && QOpenGLContext::currentContext() == context()) {
+      drawPen();
+      if (pen)
+        vm.penLayer = penPixels(QRect(QPoint(), pen->size()));
+    }
+    vm.usePenCard(nullptr);
+  }
+  pen.reset();
+  seen = {};
   for (auto &t : textures)
     glDeleteTextures(1, &t.id);
   textures.clear();
   bytes = 0;
   if (corners)
     glDeleteBuffers(1, &corners);
-  corners = 0;
+  if (ink)
+    glDeleteBuffers(1, &ink);
+  corners = ink = 0;
+  lines.reset();
   plain.reset();
   fancy.reset();
   effects.reset();
@@ -43,6 +58,44 @@ uniform sampler2D image;
 uniform vec4 tint;
 void main() { gl_FragColor = texture2D(image, at) * tint; }
 )";
+// Lines of the pen, see drawLine in render.cpp. Every corner knows the whole line.
+static const char *lineVertexCode = R"(
+attribute vec2 spot;
+attribute vec4 ends;
+attribute float size;
+attribute vec4 color;
+uniform vec2 pixels;
+varying vec2 at;
+varying vec4 line;
+varying float reach;
+varying vec4 paint;
+void main() {
+  at = spot;
+  line = ends;
+  reach = (size + 1.0) * 0.5;
+  paint = color;
+  gl_Position = vec4(spot / pixels * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+static const char *lineCode = R"(
+#ifdef GL_ES
+precision highp float;
+#endif
+varying vec2 at;
+varying vec4 line;
+varying float reach;
+varying vec4 paint;
+void main() {
+  vec2 d = line.zw - line.xy, p = at - line.xy;
+  float along = clamp(dot(p, d) / max(dot(d, d), 0.000001), 0.0, 1.0);
+  float a = clamp(reach - length(p - d * along), 0.0, 1.0) * paint.a;
+  gl_FragColor = vec4(paint.rgb * a, a);
+}
+)";
+struct LineCorner {
+  float x, y, ends[4], size;
+  uchar color[4];
+};
 // The same formulas as VM::effectImage.
 static const char *fancyCode = R"(
 #ifdef GL_ES
@@ -320,7 +373,13 @@ void GpuStage::initializeGL() {
   };
   plain = build(plainCode);
   fancy = build(fancyCode);
-  works = plain && fancy;
+  lines = std::make_unique<QOpenGLShaderProgram>();
+  lines->addShaderFromSourceCode(QOpenGLShader::Vertex, lineVertexCode);
+  lines->addShaderFromSourceCode(QOpenGLShader::Fragment, lineCode);
+  int place = 0;
+  for (auto name : {"spot", "ends", "size", "color"})
+    lines->bindAttributeLocation(name, place++);
+  works = lines->link() && plain && fancy;
   // Without it these effects are worked out on the processor.
   effects = build(withNames(effectsCode));
   vm.shaderVfx = works && effects;
@@ -356,6 +415,8 @@ void GpuStage::initializeGL() {
   glBindBuffer(GL_ARRAY_BUFFER, corners);
   glBufferData(GL_ARRAY_BUFFER, sizeof points, points, GL_STATIC_DRAW);
   glBindBuffer(GL_ARRAY_BUFFER, 0);
+  glGenBuffers(1, &ink);
+  vm.usePenCard(this);
 }
 GpuStage::Texture &GpuStage::texture(const QImage &img, bool fleeting) {
   auto &t = textures[img.cacheKey()];
@@ -420,9 +481,8 @@ void GpuStage::blend(const QString &mode) {
     use(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 }
 void GpuStage::quad(const QTransform &m, QSizeF size) {
-  // From the picture's corners to -1..1 of the widget.
-  auto t = QTransform::fromScale(size.width(), size.height()) * m *
-           QTransform(2. / width(), 0, 0, -2. / height(), -1, 1);
+  // From the picture's corners to -1..1 of the target.
+  auto t = QTransform::fromScale(size.width(), size.height()) * m * toView;
   QMatrix4x4 place(float(t.m11()), float(t.m21()), 0, float(t.dx()), float(t.m12()), float(t.m22()), 0, float(t.dy()), 0, 0, 1, 0, 0, 0, 0, 1);
   (*now)->setUniformValue("place", place);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -474,11 +534,11 @@ void GpuStage::draw(const Look &l, const QTransform &stage) {
     program->setUniformValue("bright", float(l.fx[FxBrightness] / 100));
   }
   if (!l.clip.isNull()) {
-    double k = devicePixelRatioF();
-    auto r = stage.mapRect(l.clip).intersected(area);
+    auto r = (stage * toView).mapRect(l.clip.intersected(QRectF(0, 0, vm.opt.width, vm.opt.height)));
+    auto pixel = [](double at, int all) { return int(std::round((at + 1) / 2 * all)); };
     glEnable(GL_SCISSOR_TEST);
-    int bottom = int(std::round((height() - r.bottom()) * k)), left = int(std::round(r.left() * k));
-    glScissor(left, bottom, qMax(0, int(std::round(r.right() * k)) - left), qMax(0, int(std::round((height() - r.top()) * k)) - bottom));
+    int left = pixel(r.left(), port.width()), low = pixel(r.top(), port.height());
+    glScissor(left, low, qMax(0, pixel(r.right(), port.width()) - left), qMax(0, pixel(r.bottom(), port.height()) - low));
   }
   blend(l.blend);
   // The effects may reach past the edges of the picture.
@@ -489,28 +549,197 @@ void GpuStage::draw(const Look &l, const QTransform &stage) {
   if (!l.clip.isNull())
     glDisable(GL_SCISSOR_TEST);
 }
+void GpuStage::useCorners() {
+  glBindBuffer(GL_ARRAY_BUFFER, corners);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+  now = nullptr;
+}
+void GpuStage::layer(GLuint id, const QTransform &stage, bool square) {
+  plain->bind();
+  now = &plain;
+  plain->setUniformValue("image", 0);
+  plain->setUniformValue("tint", QVector4D(1, 1, 1, 1));
+  glBindTexture(GL_TEXTURE_2D, id);
+  for (auto way : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER})
+    glTexParameteri(GL_TEXTURE_2D, way, square ? GL_NEAREST : GL_LINEAR);
+  blend("default");
+  quad(stage, QSizeF(vm.opt.width, vm.opt.height));
+}
+void GpuStage::drawLines(int first, int count) {
+  if (!count)
+    return;
+  lines->bind();
+  lines->setUniformValue("pixels", QSizeF(port));
+  glBindBuffer(GL_ARRAY_BUFFER, ink);
+  const std::pair<int, size_t> parts[] = {{2, offsetof(LineCorner, x)}, {4, offsetof(LineCorner, ends)}, {1, offsetof(LineCorner, size)}, {4, offsetof(LineCorner, color)}};
+  for (GLuint i = 0; i < 4; ++i) {
+    glEnableVertexAttribArray(i);
+    glVertexAttribPointer(i, parts[i].first, i == 3 ? GL_UNSIGNED_BYTE : GL_FLOAT, i == 3, sizeof(LineCorner), reinterpret_cast<const void *>(parts[i].second));
+  }
+  blend("default");
+  glDrawArrays(GL_TRIANGLES, first * 6, count * 6);
+  for (GLuint i = 1; i < 4; ++i)
+    glDisableVertexAttribArray(i);
+  useCorners();
+}
+// Brings the picture of the pen up to date.
+void GpuStage::drawPen() {
+  if (!vm.penUsed)
+    return;
+  GLint most = 0;
+  glGetIntegerv(GL_MAX_TEXTURE_SIZE, &most);
+  QSize want(qBound(1, int(std::ceil(vm.opt.width * vm.penScale)), int(most)), qBound(1, int(std::ceil(vm.opt.height * vm.penScale)), int(most)));
+  bool fresh = !pen || pen->size() != want;
+  if (!fresh && !vm.penWiped && vm.penLines.empty() && vm.penStamps.empty())
+    return;
+  seen = {};
+  glDisable(GL_SCISSOR_TEST);
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_CULL_FACE);
+  glEnable(GL_BLEND);
+  glActiveTexture(GL_TEXTURE0);
+  std::unique_ptr<QOpenGLFramebufferObject> old;
+  if (fresh) {
+    old = std::move(pen);
+    pen = std::make_unique<QOpenGLFramebufferObject>(want);
+    if (!pen->isValid()) { // the processor takes over
+      pen = std::move(old);
+      works = false;
+      QMetaObject::invokeMethod(this, &GpuStage::failed, Qt::QueuedConnection);
+      glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+      return;
+    }
+  }
+  pen->bind();
+  port = want;
+  glViewport(0, 0, port.width(), port.height());
+  toView = QTransform(2. / vm.opt.width, 0, 0, 2. / vm.opt.height, -1, -1);
+  if (fresh || vm.penWiped) {
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+  }
+  useCorners();
+  if (fresh && !vm.penWiped) { // what was there before
+    if (old)
+      layer(old->texture(), {}, false);
+    else if (!vm.penLayer.isNull())
+      layer(texture(vm.penLayer, true).id, {}, false);
+  }
+  vm.penLayer = {};
+  vm.penWiped = false;
+  if (!vm.penLines.empty()) {
+    std::vector<LineCorner> all;
+    all.reserve(vm.penLines.size() * 6);
+    float kx = float(port.width()) / float(vm.opt.width), ky = float(port.height()) / float(vm.opt.height), k = float(vm.penScale);
+    for (auto &l : vm.penLines) {
+      float ax = l.x0 * kx, ay = l.y0 * ky, bx = l.x1 * kx, by = l.y1 * ky, size = l.size * k;
+      float dx = bx - ax, dy = by - ay, len = std::hypot(dx, dy), room = size / 2 + 1.5f;
+      dx = len > 0 ? dx / len * room : room;
+      dy = len > 0 ? dy / len * room : 0;
+      LineCorner c{0, 0, {ax, ay, bx, by}, size, {uchar(qRed(l.color)), uchar(qGreen(l.color)), uchar(qBlue(l.color)), uchar(qAlpha(l.color))}};
+      auto add = [&](float x, float y) {
+        c.x = x;
+        c.y = y;
+        all.push_back(c);
+      };
+      for (int i : {0, 1, 2, 2, 1, 3}) {
+        float side = i & 1 ? 1.f : -1.f;
+        i < 2 ? add(ax - dx - dy * side, ay - dy + dx * side) : add(bx + dx - dy * side, by + dy + dx * side);
+      }
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, ink);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(all.size() * sizeof(LineCorner)), all.data(), GL_STREAM_DRAW);
+    useCorners();
+  }
+  size_t done = 0;
+  for (auto &s : vm.penStamps) {
+    drawLines(int(done), int(s.after - done));
+    done = s.after;
+    s.look.image = &s.image;
+    s.look.fx = s.plain ? nullptr : s.fx;
+    s.look.vfx = s.vfx.get();
+    draw(s.look, {});
+  }
+  drawLines(int(done), int(vm.penLines.size() - done));
+  vm.penLines.clear();
+  vm.penStamps.clear();
+  glDisableVertexAttribArray(0);
+  glBindBuffer(GL_ARRAY_BUFFER, 0);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  plain->release();
+  now = nullptr;
+  glBlendEquation(GL_FUNC_ADD);
+  glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+}
+void GpuStage::flushPen() {
+  makeCurrent();
+  ++frame;
+  if (works)
+    drawPen();
+  tidy();
+  doneCurrent();
+  vm.penLines.clear();
+  vm.penStamps.clear();
+}
+QImage GpuStage::penPixels(const QRect &part) {
+  QImage out(part.size(), QImage::Format_RGBA8888_Premultiplied);
+  pen->bind();
+  glPixelStorei(GL_PACK_ALIGNMENT, 4);
+  glReadPixels(part.x(), part.y(), part.width(), part.height(), GL_RGBA, GL_UNSIGNED_BYTE, out.bits());
+  glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+  return out.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+}
+QImage GpuStage::readPen(QRectF &part) {
+  bool current = QOpenGLContext::currentContext() == context();
+  if (!current)
+    makeCurrent();
+  if (works)
+    drawPen();
+  if (pen) {
+    QRect all(QPoint(), pen->size());
+    double kx = double(all.width()) / vm.opt.width, ky = double(all.height()) / vm.opt.height;
+    auto want = QRectF(part.x() * kx, part.y() * ky, part.width() * kx, part.height() * ky).toAlignedRect().intersected(all);
+    if (seen.isNull() || !seenAt.contains(want)) {
+      // Who asks a second time about the same picture gets all of it.
+      seenAt = seen.isNull() ? want : all;
+      seen = penPixels(seenAt);
+    }
+    part = QRectF(seenAt.x() / kx, seenAt.y() / ky, seenAt.width() / kx, seenAt.height() / ky);
+  }
+  if (!current)
+    doneCurrent();
+  return seen;
+}
 void GpuStage::paintGL() {
   if (!works)
     return;
   ++frame;
-  double k = devicePixelRatioF();
+  double k = devicePixelRatioF(), s = area.width() / vm.opt.width;
+  if (!vm.order.empty()) {
+    vm.setPenScale(vm.opt.hqPen || vm.finePen ? s * k : 1);
+    drawPen();
+  }
   glDisable(GL_SCISSOR_TEST);
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_CULL_FACE);
-  glViewport(0, 0, int(std::round(width() * k)), int(std::round(height() * k)));
+  port = {int(std::round(width() * k)), int(std::round(height() * k))};
+  toView = QTransform(2. / width(), 0, 0, -2. / height(), -1, 1);
+  glViewport(0, 0, port.width(), port.height());
   glClearColor(1, 1, 1, 1);
   glClear(GL_COLOR_BUFFER_BIT);
-  double s = area.width() / vm.opt.width;
   if (!vm.order.empty()) {
     auto stage = QTransform::fromScale(s, s) * QTransform::fromTranslate(area.x(), area.y());
     glEnable(GL_BLEND);
     glActiveTexture(GL_TEXTURE0);
-    glBindBuffer(GL_ARRAY_BUFFER, corners);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-    now = nullptr;
-    vm.setPenScale(vm.opt.hqPen || vm.finePen ? s * k : 1);
-    vm.eachLook(s * k, lerp, [&](const Look &l) { draw(l, stage); });
+    useCorners();
+    vm.eachLook(s * k, lerp, [&](const Look &l) {
+      if (l.image)
+        draw(l, stage);
+      else if (pen) // enlarged pixels stay square, like in Scratch
+        layer(pen->texture(), stage, s * k * vm.opt.width > pen->width() * 1.01);
+    });
     glDisableVertexAttribArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindTexture(GL_TEXTURE_2D, 0);

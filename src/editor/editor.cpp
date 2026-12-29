@@ -102,6 +102,8 @@ Editor::~Editor() {
   qApp->removeEventFilter(this);
   vm.extensions = nullptr;
   delete artWindow;
+  if (stage)
+    stage->useGpu(false); // it needs the project, which goes before the widgets
 }
 void Editor::warn(const QString &t, const QString &text) {
   if (headless)
