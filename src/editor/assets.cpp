@@ -1,4 +1,5 @@
 #include "editor/editor.h"
+#include "editor/download.h"
 #include "base/addons.h"
 #include <QBuffer>
 #include <cmath>
@@ -102,7 +103,7 @@ void Editor::duplicateAsset(bool art, int i) {
 void Editor::exportAsset(bool art, int i) {
   auto o = target()[art ? "costumes" : "sounds"].toArray().at(i).toObject();
   auto ext = o["dataFormat"].toString();
-  auto path = QFileDialog::getSaveFileName(front(), T("Export"), o["name"].toString() + "." + ext, "*." + ext);
+  auto path = QFileDialog::getSaveFileName(front(), T("Export"), suggestedFileName(o["name"].toString() + "." + ext), "*." + ext);
   if (path.isEmpty())
     return;
   try {

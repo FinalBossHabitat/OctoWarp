@@ -33,7 +33,7 @@ Editor::Editor(bool quiet) : headless(quiet) {
   connect(&vm, &VM::saveWanted, this, [this](const QString &text, const QString &name) {
     if (headless)
       return;
-    auto path = QFileDialog::getSaveFileName(this, T("Save to your computer"), QFileInfo(name).fileName());
+    auto path = QFileDialog::getSaveFileName(this, T("Save to your computer"), suggestedFileName(name));
     if (path.isEmpty())
       return;
     QSaveFile f(path);

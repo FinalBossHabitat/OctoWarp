@@ -4,6 +4,9 @@
 
 class QWidget;
 
+// A single portable filename for the save dialog.
+QString suggestedFileName(QString name);
+
 // Downloads that the user asked for. With a parent, a window shows the
 // progress and can cancel. Failures and cancelling throw a QString, which is
 // empty when the user cancelled.

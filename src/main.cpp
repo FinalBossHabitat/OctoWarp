@@ -1280,6 +1280,11 @@ static bool scratchFontsWork() {
   return SelfTest::check(fine);
 }
 static int selfTest(Editor &e, const QStringList &args, QApplication &app) {
+  if (!SelfTest::check(suggestedFileName("모양 12:30.svg") == "모양 12_30.svg" &&
+                       suggestedFileName("<>:\"/\\|?*\n.svg") == "__________.svg" &&
+                       suggestedFileName("Con.svg") == "_Con.svg" && suggestedFileName("a. ") == "a__" &&
+                       suggestedFileName("그림 1.2.svg") == "그림 1.2.svg"))
+    return 1;
   if (!scratchFontsWork())
     return 24;
   e.load(args[2] == "demo" ? Project::demo() : Project::open(args[2]), "Test");

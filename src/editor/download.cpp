@@ -4,6 +4,20 @@
 
 // ---------------------------------------------------------------- files
 
+QString suggestedFileName(QString name) {
+  static const QRegularExpression invalid(R"([<>:"/\\|?*\x00-\x1f])");
+  static const QRegularExpression trailing(R"([ .]+$)");
+  static const QRegularExpression device(R"(^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]) *(?:\.|$))",
+                                         QRegularExpression::CaseInsensitiveOption);
+  name.replace(invalid, "_");
+  auto end = trailing.match(name);
+  if (end.hasMatch())
+    name.replace(end.capturedStart(), end.capturedLength(), QString(end.capturedLength(), '_'));
+  if (device.match(name).hasMatch())
+    name.prepend('_');
+  return name.isEmpty() ? "_" : name;
+}
+
 QByteArray Downloader::get(const QString &address) {
   QByteArray out;
   bool found = false;
