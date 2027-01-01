@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(OctoWarp VERSION 1.0.13 LANGUAGES CXX)
+project(OctoWarp VERSION 1.0.14 LANGUAGES CXX)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
@@ -56,6 +56,12 @@ if(WIN32)
   enable_language(RC)
   target_sources(octowarp PRIVATE resources/octowarp.rc)
   target_compile_definitions(octowarp PRIVATE _USE_MATH_DEFINES NOMINMAX)
+endif()
+if(APPLE)
+  # packaging/package-macos.sh turns this into OctoWarp.app.
+  set_target_properties(octowarp PROPERTIES MACOSX_BUNDLE ON MACOSX_BUNDLE_BUNDLE_NAME OctoWarp
+    MACOSX_BUNDLE_GUI_IDENTIFIER io.github.finalbosshabitat.octowarp MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION})
 endif()
 if(MSVC)
   target_compile_options(octowarp PRIVATE /utf-8 /Zc:__cplusplus /permissive- /bigobj)

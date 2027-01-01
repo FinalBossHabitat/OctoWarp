@@ -575,8 +575,13 @@ void PaintCanvas::editText(QPointF at, int index) {
     i.setBold(ui->bold->isChecked());
     i.italic = ui->italic->isChecked();
     i.align = ui->align;
-    if (index < 0)
-      i.fill = ui->fill;
+    if (index < 0) {
+      // The field shows nearly clear colors as solid, so the words are kept the same way.
+      auto color = ui->fill;
+      if (color.alpha() < 40)
+        color.setAlpha(255);
+      i.fill = color;
+    }
     if (index >= 0 ? index >= doc.items.size() : text.trimmed().isEmpty())
       return;
     if (index >= 0) {

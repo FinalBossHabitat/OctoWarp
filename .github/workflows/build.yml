@@ -147,9 +147,38 @@ jobs:
           name: OctoWarp-Windows
           path: OctoWarp
 
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install ccache cmake ninja pkgconf qt libzip sdl3 libsndfile libvpx opus
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-macos-${{ github.run_id }}
+          restore-keys: ccache-macos-
+      - run: echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
+      - run: cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+        env:
+          SDL_AUDIODRIVER: dummy
+      - run: packaging/package-macos.sh build OctoWarp-macOS.zip
+      # Unpacked again, so that the test uses what people download.
+      - name: Test the collected program
+        env:
+          SDL_AUDIODRIVER: dummy
+        run: |
+          mkdir unpacked && ditto -x -k OctoWarp-macOS.zip unpacked
+          python3 tests/test.py unpacked/OctoWarp.app/Contents/MacOS/octowarp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OctoWarp-macOS
+          path: OctoWarp-macOS.zip
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, appimage-test]
+    needs: [linux, windows, macos, appimage-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -161,8 +190,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: OctoWarp-Linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: OctoWarp-macOS
       - run: chmod +x OctoWarp-Linux-x86_64.AppImage
       - run: zip -r OctoWarp-Windows.zip OctoWarp
-      - run: gh release create "$GITHUB_REF_NAME" OctoWarp-Windows.zip OctoWarp-Linux-x86_64.AppImage --repo "$GITHUB_REPOSITORY" --title "OctoWarp $GITHUB_REF_NAME" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" OctoWarp-Windows.zip OctoWarp-macOS.zip OctoWarp-Linux-x86_64.AppImage --repo "$GITHUB_REPOSITORY" --title "OctoWarp $GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
